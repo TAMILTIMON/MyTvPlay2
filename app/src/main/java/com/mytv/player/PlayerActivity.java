@@ -1053,7 +1053,7 @@ public class PlayerActivity extends AppCompatActivity {
         int mode = 0;
         long t = mp.getTime(), len = mp.getLength();
         if (!channelMode() && len > 10 * 60000 && mp.isPlaying() && !locked) {
-            if (!skipDone && t > 8000 && t < 180000 && Store.getInt("skip_s", 85) > 0) mode = 1;
+            if (!skipDone && Store.getBool("skip_intro", true) && t > 8000 && t < 180000 && Store.getInt("skip_s", 85) > 0) mode = 1;
             else if (index + 1 < queue.size() && len - t < 16000 && len - t > 0) mode = 2;
         }
         if (mode == 2) chip.setText(UiKit.noEmoji("⏭  " + T.t("Next") + ": " + queue.get(index + 1).t + "  ·  " + Math.max(1, (len - t) / 1000) + " s  ·  OK"));
@@ -2841,6 +2841,8 @@ public class PlayerActivity extends AppCompatActivity {
         acts.add(new Runnable() { public void run() { command("level", Store.getBool("level", false) ? "0" : "1", ""); } });
         labels.add("🎞  " + T.t("Auto frame-rate (smooth 24p)") + ": " + T.t(Store.getBool("afr", false) ? "On" : "Off"));
         acts.add(new Runnable() { public void run() { command("afr", Store.getBool("afr", false) ? "0" : "1", ""); } });
+        labels.add("⏩  " + T.t("Skip intro") + ": " + T.t(Store.getBool("skip_intro", true) ? "On" : "Off"));
+        acts.add(new Runnable() { public void run() { command("skipintro", Store.getBool("skip_intro", true) ? "0" : "1", ""); } });
         labels.add("☀  " + T.t("Brightness: ") + Store.getInt("bright", 100) + "%");
         acts.add(new Runnable() { public void run() {
             stepper(T.t("Brightness: "), Store.getInt("bright", 100), 5, 10, 150, 100, new Fmt() {
@@ -3508,6 +3510,11 @@ public class PlayerActivity extends AppCompatActivity {
                     Store.putBool(c, "1".equals(v) || "true".equals(v));
                     return T.t(c.equals("night") ? "Night mode (softer loud scenes)" : c.equals("level") ? "Volume levelling"
                             : "Auto frame-rate (smooth 24p)") + ": " + T.t(Store.getBool(c, false) ? "On" : "Off");
+                case "skipintro": {
+                    boolean on = v.isEmpty() ? !Store.getBool("skip_intro", true) : ("1".equals(v) || "true".equals(v));
+                    Store.putBool("skip_intro", on);      // the button hides itself on the next tick
+                    return "⏩ " + T.t("Skip intro") + ": " + T.t(on ? "On" : "Off");
+                }
                 case "bright": {
                     int bv = Math.max(10, Math.min(150, Math.round(Float.parseFloat(v))));
                     Store.putInt("bright", bv);
