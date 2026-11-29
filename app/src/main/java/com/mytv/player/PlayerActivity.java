@@ -1053,12 +1053,8 @@ public class PlayerActivity extends AppCompatActivity {
         int mode = 0;
         long t = mp.getTime(), len = mp.getLength();
         if (!channelMode() && len > 10 * 60000 && mp.isPlaying() && !locked) {
-            if (!skipDone && Store.getBool("skip_intro", true) && Store.getInt("skip_s", 85) > 0 && introWindow(t)) mode = 1;
+            if (!skipDone && t > 8000 && t < 180000 && Store.getInt("skip_s", 85) > 0) mode = 1;
             else if (index + 1 < queue.size() && len - t < 16000 && len - t > 0) mode = 2;
-        }
-        if (mode == 1 && Store.getBool("skip_auto", false)) {
-            siAutoSkip(t);
-            if (skipDone) mode = 0;
         }
         if (mode == 2) chip.setText(UiKit.noEmoji("⏭  " + T.t("Next") + ": " + queue.get(index + 1).t + "  ·  " + Math.max(1, (len - t) / 1000) + " s  ·  OK"));
         else if (mode == 1) chip.setText(UiKit.noEmoji("⏩  " + T.t("Skip intro") + "  ·  OK"));
@@ -1068,131 +1064,10 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    // >>> smart skip-intro: remembers, per series, where the intro starts and how long it is
-    private static final java.util.regex.Pattern[] EP_MARK = {
-            java.util.regex.Pattern.compile("(?<![\\p{L}\\p{N}])s\\d{1,2}\\s?e\\d{1,3}(?![\\p{L}\\p{N}]).*$"),
-            java.util.regex.Pattern.compile("(?<![\\p{L}\\p{N}])\\d{1,2}x\\d{1,3}(?![\\p{L}\\p{N}]).*$"),
-            java.util.regex.Pattern.compile("(?<![\\p{L}\\p{N}])(?:(?:episode|ep)\\s?\\.?\\s?\\d{1,3}|e\\d{2,3})(?![\\p{L}\\p{N}]).*$"),
-            java.util.regex.Pattern.compile("\\s-\\s?(?:\\d{1,3}|(?!19|20)\\d{4})(?![\\p{L}\\p{N}]).*$")};
-    private String siKeyTitle, siKeyVal = "";
-    private long siStart, siWatchUntil, siIgnoreUntil, siLastPos = -1, siLastWall;
-
-    /** "Money Heist S01E03 1080p" -> "money heist". Movies and live channels give "" (nothing is learned for them). */
-    static String seriesKey(String title) {
-        if (title == null) return "";
-        String s = title.toLowerCase(java.util.Locale.ROOT).replaceAll("\\[[^\\]]*\\]|\\([^)]*\\)", " ")
-                .replace('.', ' ').replace('_', ' ');
-        s = " " + s.replaceAll("\\s+", " ").trim();
-        boolean found = false;
-        for (java.util.regex.Pattern pt : EP_MARK) {
-            java.util.regex.Matcher m = pt.matcher(s);
-            if (m.find()) {
-                s = s.substring(0, m.start());
-                found = true;
-                break;
-            }
-        }
-        if (!found) return "";
-        s = s.replaceAll("(?<![\\p{L}\\p{N}])season\\s?\\d{1,2}\\s*$", " ").replaceAll("[\\s\\-:]+$", "").trim();
-        if (s.length() < 3) return "";
-        return s.length() > 60 ? s.substring(0, 60) : s;
-    }
-
-    private String siKey() {
-        Store.Item it = current();
-        String t = it == null ? null : it.t;
-        if (t == null) return "";
-        if (!t.equals(siKeyTitle)) {
-            siKeyTitle = t;
-            siKeyVal = seriesKey(t);
-        }
-        return siKeyVal;
-    }
-
-    /** When the "Skip intro" button may show: around the saved intro of this series, otherwise as before (8 s - 3 min). */
-    private boolean introWindow(long t) {
-        String k = siKey();
-        int s0 = k.isEmpty() ? 0 : Store.getInt("si_s_" + k, 0);
-        if (s0 <= 0) return t > 8000 && t < 180000;
-        int len = Store.getInt("si_l_" + k, Store.getInt("skip_s", 85) * 1000);
-        return t >= s0 - 3000 && t < s0 + len;
-    }
-
-    /** How far to jump now. The first skip of a series saves its intro start; later ones land where the intro ends. */
-    private long siSkipDelta(boolean learn) {
-        long def = Store.getInt("skip_s", 85) * 1000L;
-        long pos = mp == null ? 0 : mp.getTime();
-        String k = siKey();
-        if (k.isEmpty() || pos <= 0) return def;
-        int s0 = Store.getInt("si_s_" + k, 0);
-        long len = def;
-        if (s0 <= 0) {
-            if (!learn) return def;
-            s0 = (int) pos;
-            Store.putInt("si_s_" + k, s0);
-            Store.putInt("si_l_" + k, (int) def);
-        } else {
-            len = Store.getInt("si_l_" + k, (int) def);
-        }
-        long now = System.currentTimeMillis();
-        siStart = s0;
-        siWatchUntil = now + 7000;           // watch for fine-tuning taps right after the skip
-        siIgnoreUntil = now + 2500;          // ... but not the skip itself
-        siLastPos = -1;
-        long delta = s0 + len - pos;
-        return delta < 2000 ? len : delta;
-    }
-
-    private void siAutoSkip(long t) {
-        String k = siKey();
-        int s0 = k.isEmpty() ? 0 : Store.getInt("si_s_" + k, 0);
-        if (s0 <= 0 || t < s0 - 600) return;   // only when this series' intro is known, and when it starts
-        skipDone = true;
-        seekBy(siSkipDelta(false));
-        osd("⏩ " + T.t("Intro skipped"));
-    }
-
-    /** If you jump (e.g. +10 s taps) in the seconds after a skip, the new length is saved for the next episode. */
-    private void siTick() {
-        if (mp == null) return;
-        long now = System.currentTimeMillis();
-        if (siWatchUntil <= now || siStart <= 0) return;
-        long t = mp.getTime();
-        if (now < siIgnoreUntil || t <= 0 || !mp.isPlaying()) {
-            siLastPos = -1;
-            return;
-        }
-        if (siLastPos >= 0) {
-            long adv = t - siLastPos;                                   // how far the picture moved since the last tick
-            long exp = (long) ((now - siLastWall) * rate);              // how far it should have moved
-            if (adv > exp + 2000 || adv < -1500) {                      // a real jump or rewind (not buffering)
-                long len = t - siStart - 300;
-                String k = siKey();
-                if (!k.isEmpty() && len >= 10000 && len <= 300000) {
-                    Store.putInt("si_l_" + k, (int) len);
-                    siWatchUntil = now + 4000;
-                    osd("⏩ " + T.t("Intro length saved") + ": " + (len / 1000) + " s");
-                }
-            }
-        }
-        siLastPos = t;
-        siLastWall = now;
-    }
-
-    private void siForget() {
-        String k = siKey();
-        if (!k.isEmpty()) {
-            Store.putInt("si_s_" + k, 0);
-            Store.putInt("si_l_" + k, 0);
-        }
-        osd(T.t("Intro forgotten for this series"));
-    }
-    // <<< smart skip-intro
-
     private void chipAction() {
         if (chipMode == 1) {
             skipDone = true;
-            seekBy(siSkipDelta(true));
+            seekBy(Store.getInt("skip_s", 85) * 1000L);
         } else if (chipMode == 2) next();
         chipMode = 0;
         chip.setVisibility(View.GONE);
@@ -1201,7 +1076,6 @@ public class PlayerActivity extends AppCompatActivity {
     private void onTick() {
         tickN++;
         updateChip();
-        siTick();
         if (tickN % 2 == 0) updateAudioView();
         if (mp != null && mp.isPlaying()) {
             long tnow = mp.getTime();
@@ -2967,15 +2841,6 @@ public class PlayerActivity extends AppCompatActivity {
         acts.add(new Runnable() { public void run() { command("level", Store.getBool("level", false) ? "0" : "1", ""); } });
         labels.add("🎞  " + T.t("Auto frame-rate (smooth 24p)") + ": " + T.t(Store.getBool("afr", false) ? "On" : "Off"));
         acts.add(new Runnable() { public void run() { command("afr", Store.getBool("afr", false) ? "0" : "1", ""); } });
-        labels.add("⏩  " + T.t("Skip intro") + ": " + T.t(Store.getBool("skip_intro", true) ? "On" : "Off"));
-        acts.add(new Runnable() { public void run() { command("skipintro", Store.getBool("skip_intro", true) ? "0" : "1", ""); } });
-        labels.add("⏩  " + T.t("Auto-skip intro") + ": " + T.t(Store.getBool("skip_auto", false) ? "On" : "Off"));
-        acts.add(new Runnable() { public void run() { command("skipauto", Store.getBool("skip_auto", false) ? "0" : "1", ""); } });
-        String skSeries = siKey();
-        if (!skSeries.isEmpty() && Store.getInt("si_s_" + skSeries, 0) > 0) {
-            labels.add("↺  " + T.t("Forget the saved intro of this series") + " · " + (Store.getInt("si_l_" + skSeries, 0) / 1000) + " s");
-            acts.add(new Runnable() { public void run() { siForget(); } });
-        }
         labels.add("☀  " + T.t("Brightness: ") + Store.getInt("bright", 100) + "%");
         acts.add(new Runnable() { public void run() {
             stepper(T.t("Brightness: "), Store.getInt("bright", 100), 5, 10, 150, 100, new Fmt() {
@@ -3643,16 +3508,6 @@ public class PlayerActivity extends AppCompatActivity {
                     Store.putBool(c, "1".equals(v) || "true".equals(v));
                     return T.t(c.equals("night") ? "Night mode (softer loud scenes)" : c.equals("level") ? "Volume levelling"
                             : "Auto frame-rate (smooth 24p)") + ": " + T.t(Store.getBool(c, false) ? "On" : "Off");
-                case "skipauto": {
-                    boolean on = v.isEmpty() ? !Store.getBool("skip_auto", false) : ("1".equals(v) || "true".equals(v));
-                    Store.putBool("skip_auto", on);
-                    return "⏩ " + T.t("Auto-skip intro") + ": " + T.t(on ? "On" : "Off");
-                }
-                case "skipintro": {
-                    boolean on = v.isEmpty() ? !Store.getBool("skip_intro", true) : ("1".equals(v) || "true".equals(v));
-                    Store.putBool("skip_intro", on);      // the button hides itself on the next tick
-                    return "⏩ " + T.t("Skip intro") + ": " + T.t(on ? "On" : "Off");
-                }
                 case "bright": {
                     int bv = Math.max(10, Math.min(150, Math.round(Float.parseFloat(v))));
                     Store.putInt("bright", bv);
