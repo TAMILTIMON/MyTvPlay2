@@ -268,6 +268,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        LedSync.setVideo(null);
         super.onDestroy();
         previewEx.execute(() -> {
             if (mmr != null) try {
@@ -864,6 +865,8 @@ public class PlayerActivity extends AppCompatActivity {
         textureOut = wantTexture();
         mp.attachViews(videoLayout, null, true, textureOut);
         viewsAttached = true;
+        LedSync.setVideo(videoLayout);                 // 💡 the LED strip can follow this video's colours
+        if (LedSync.movieOn()) LedSync.apply(this);
         handler.postDelayed(this::applyBoost, 400);
     }
 

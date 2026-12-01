@@ -110,6 +110,7 @@ public class App extends Application {
         Push.init(this);                                         // instant broadcast notifications (if set up)
         TvHome.refresh(this);                                    // ZH Play row on the Android TV home screen
         if (Ui.isTv(this) || !Store.getBool("exited", false)) RemoteService.start(this);
+        if (Ui.isTv(this) && !Store.getBool("exited", false)) LedSync.apply(this);   // 💡 LED strip sync, if switched on
         seedIptv();
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             public void onActivityStarted(Activity a) {

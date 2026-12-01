@@ -1,0 +1,282 @@
+package com.mytv.player;
+
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.view.SurfaceView;
+import android.view.TextureView;
+import android.view.View;
+import android.view.ViewGroup;
+
+import java.lang.ref.WeakReference;
+
+/**
+ * 💡 The LED strip follows the TV: 🎬 the movie's colours (ZH Play's player — edges count more, like Ambilight;
+ * black bars ignored) and/or 🎵 the sound (pulses with the music, flashes on the beat).
+ */
+final class LedSync {
+    private LedSync() {
+    }
+
+    static final String OFF = "off", MOVIE = "movie", SOUND = "sound", BOTH = "both";
+
+    static String mode() {
+        return Store.getStr("led_mode", OFF);
+    }
+
+    static String address() {
+        return Store.getStr("led_addr", "");
+    }
+
+    static int brightness() {                 // 5..100 %
+        return Store.getInt("led_bright", 80);
+    }
+
+    static int smoothness() {                 // 0..100
+        return Store.getInt("led_smooth", 50);
+    }
+
+    static int soundColor() {
+        return Store.getInt("led_color", 0xFF8B5CF6);
+    }
+
+    static boolean movieOn() {
+        return MOVIE.equals(mode()) || BOTH.equals(mode());
+    }
+
+    static boolean soundOn() {
+        return SOUND.equals(mode()) || BOTH.equals(mode());
+    }
+
+    // ================================================================== start / stop
+
+    /** Starts or stops the background service to match the settings. */
+    static void apply(Context c) {
+        Context app = c.getApplicationContext();
+        Intent i = new Intent(app, LedService.class);
+        try {
+            if (!OFF.equals(mode()) && !address().isEmpty()) {
+                if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(i);
+                else app.startService(i);
+            } else {
+                app.stopService(i);
+            }
+        } catch (Throwable ignored) {
+            // not allowed to start from the background right now: it starts the next time ZH Play is opened
+        }
+    }
+
+    /** A setting changed: start / stop the service, and hear the sound only when a sound mode is on. */
+    static void settingsChanged(Context c) {
+        apply(c);
+        if (running) {
+            if (soundOn()) LedSound.ensureOpen();
+            else LedSound.close();
+        }
+    }
+
+    private static WeakReference<View> video = new WeakReference<>(null);
+
+    /** ZH Play's player: this is where the movie is drawn (null when the player closes). */
+    static void setVideo(View v) {
+        video = new WeakReference<>(v);
+    }
+
+    private static HandlerThread thread;
+    private static Handler h;
+    private static Handler mainH;
+    private static volatile boolean running;
+    private static volatile String status = "";
+
+    static String status() {
+        return status;
+    }
+
+    static synchronized void start(Context c) {
+        if (running) return;
+        running = true;
+        if (mainH == null) mainH = new Handler(Looper.getMainLooper());
+        LedStrip.connect(c, address());
+        thread = new HandlerThread("led-sync");
+        thread.start();
+        h = new Handler(thread.getLooper());
+        if (soundOn()) LedSound.open();
+        h.post(tick);
+    }
+
+    static synchronized void stop() {
+        running = false;
+        if (h != null) h.removeCallbacksAndMessages(null);
+        if (thread != null) thread.quitSafely();
+        thread = null;
+        h = null;
+        LedSound.close();
+        LedStrip.disconnect();
+    }
+
+    // ================================================================== the loop (~15 times a second)
+
+    private static final float[] cur = {0, 0, 0};
+    private static float curLevel;
+    private static volatile int[] movieRgb;                    // latest movie colour
+    private static volatile float movieLevel = 1f;             // how bright the scene is
+    private static long lastSample, lastSent;
+    private static int sentR = -1, sentG, sentB, sentL;
+
+    private static final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (!running) return;
+            try {
+                step();
+            } catch (Throwable ignored) {
+            }
+            if (h != null) h.postDelayed(this, 66);
+        }
+    };
+
+    private static void step() {
+        long now = System.currentTimeMillis();
+        boolean movie = movieOn() && video.get() != null && video.get().isShown();
+        if (movie && now - lastSample > 120) {
+            lastSample = now;
+            sampleMovie();
+        }
+        int[] target;
+        float level;
+        if (movie && movieRgb != null) {
+            target = movieRgb;
+            level = movieLevel;
+        } else {
+            int c = soundColor();
+            target = new int[]{Color.red(c), Color.green(c), Color.blue(c)};
+            level = 1f;
+        }
+        if (soundOn()) level *= LedSound.intensity();           // pulse with the music, flash on the beat
+        float k = 1f - smoothness() / 120f;                       // 1 = instant … 0.17 = very smooth
+        for (int i = 0; i < 3; i++) cur[i] += (target[i] - cur[i]) * k;
+        curLevel += (level - curLevel) * (soundOn() ? Math.max(k, 0.6f) : k);
+        int r = Math.round(cur[0]), g = Math.round(cur[1]), b = Math.round(cur[2]);
+        int l = Math.round(255 * brightness() / 100f * Math.max(0.02f, Math.min(1f, curLevel)));
+        boolean changed = Math.abs(r - sentR) + Math.abs(g - sentG) + Math.abs(b - sentB) > 3 || Math.abs(l - sentL) > 3;
+        if ((changed || now - lastSent > 1500) && LedStrip.connected()) {
+            LedStrip.sendColor(r, g, b, l);
+            sentR = r;
+            sentG = g;
+            sentB = b;
+            sentL = l;
+            lastSent = now;
+        }
+        status = !LedStrip.connected() ? T.t("Waiting for the LED strip…")
+                : movie ? "🎬 " + T.t("Following the movie") + (soundOn() ? " + 🎵" : "")
+                : soundOn() ? (LedSound.available() ? "🎵 " + T.t("Following the sound") : "⚠ " + T.t("This TV doesn't share its sound"))
+                : T.t("On — start a video in ZH Play to follow its colours");
+    }
+
+    // ================================================================== movie colours
+
+    /** A tiny copy of the current frame (48×27) → movieRgb / movieLevel. */
+    private static void sampleMovie() {
+        final View v = video.get();
+        if (v == null || mainH == null) return;
+        mainH.post(() -> {
+            try {
+                View out = videoSurface(v);
+                if (out instanceof TextureView) {
+                    Bitmap b = ((TextureView) out).getBitmap(48, 27);
+                    if (b != null) take(b);
+                } else if (out instanceof SurfaceView && Build.VERSION.SDK_INT >= 24) {
+                    final Bitmap b = Bitmap.createBitmap(48, 27, Bitmap.Config.ARGB_8888);
+                    android.view.PixelCopy.request((SurfaceView) out, b, res -> {
+                        if (res == android.view.PixelCopy.SUCCESS) take(b);
+                    }, h != null ? h : mainH);
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    private static void take(Bitmap b) {
+        int w = b.getWidth(), hh = b.getHeight();
+        int[] px = new int[w * hh];
+        b.getPixels(px, 0, w, 0, 0, w, hh);
+        float[] res = frameColor(px, w, hh);
+        if (res[3] >= 0) movieRgb = new int[]{(int) res[0], (int) res[1], (int) res[2]};
+        movieLevel = res[4];
+    }
+
+    /** The view the video is drawn into (VLC uses a SurfaceView, or a TextureView with the brightness boost). */
+    private static View videoSurface(View v) {
+        if (v instanceof TextureView || v instanceof SurfaceView) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {          // the first one is the video (subtitles come after)
+                View f = videoSurface(g.getChildAt(i));
+                if (f != null) return f;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Pure Java (testable anywhere). Returns {r, g, b, found, level}:
+     * the scene's colour — edges weigh 3×, the centre 1×, near-black pixels (black bars, night) ignored —
+     * with a little extra colour; found = -1 when the frame is all dark; level 0.12..1 = how bright the scene is.
+     */
+    static float[] frameColor(int[] px, int w, int h) {
+        double sr = 0, sg = 0, sb = 0, sw = 0, lumAll = 0;
+        float half = Math.min(w, h) / 2f;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int p = px[y * w + x];
+                int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+                float lum = (0.299f * r + 0.587f * g + 0.114f * b) / 255f;
+                lumAll += lum;
+                if (lum < 0.06f) continue;                          // black bars / very dark: no colour
+                float d = Math.min(Math.min(x, w - 1 - x), Math.min(y, h - 1 - y)) / half;
+                float wt = 1f + 2f * (1f - Math.min(1f, d));
+                sr += r * wt;
+                sg += g * wt;
+                sb += b * wt;
+                sw += wt;
+            }
+        float level = 0.12f + 0.88f * (float) Math.min(1.0, (lumAll / (w * h)) * 2.4);
+        if (sw < 1) return new float[]{0, 0, 0, -1, 0.12f};
+        float[] hsv = new float[3];
+        int avg = (255 << 24) | ((int) (sr / sw) << 16) | ((int) (sg / sw) << 8) | (int) (sb / sw);
+        rgbToHsv(avg, hsv);
+        hsv[1] = Math.min(1f, hsv[1] * 1.35f);                      // richer on LEDs
+        hsv[2] = 1f;                                                // brightness is given by "level"
+        int[] rgb = hsvToRgb(hsv);
+        return new float[]{rgb[0], rgb[1], rgb[2], 1, level};
+    }
+
+    // (own HSV maths so frameColor needs nothing from Android)
+    static void rgbToHsv(int c, float[] out) {
+        float r = ((c >> 16) & 255) / 255f, g = ((c >> 8) & 255) / 255f, b = (c & 255) / 255f;
+        float max = Math.max(r, Math.max(g, b)), min = Math.min(r, Math.min(g, b)), d = max - min;
+        float hue;
+        if (d == 0) hue = 0;
+        else if (max == r) hue = 60 * (((g - b) / d) % 6);
+        else if (max == g) hue = 60 * ((b - r) / d + 2);
+        else hue = 60 * ((r - g) / d + 4);
+        if (hue < 0) hue += 360;
+        out[0] = hue;
+        out[1] = max == 0 ? 0 : d / max;
+        out[2] = max;
+    }
+
+    static int[] hsvToRgb(float[] hsv) {
+        float c = hsv[2] * hsv[1], x = c * (1 - Math.abs((hsv[0] / 60f) % 2 - 1)), m = hsv[2] - c;
+        float r, g, b;
+        float hh = hsv[0];
+        if (hh < 60) { r = c; g = x; b = 0; } else if (hh < 120) { r = x; g = c; b = 0; } else if (hh < 180) { r = 0; g = c; b = x; }
+        else if (hh < 240) { r = 0; g = x; b = c; } else if (hh < 300) { r = x; g = 0; b = c; } else { r = c; g = 0; b = x; }
+        return new int[]{Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)};
+    }
+}
