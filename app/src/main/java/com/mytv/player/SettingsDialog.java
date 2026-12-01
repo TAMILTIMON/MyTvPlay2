@@ -81,6 +81,8 @@ public final class SettingsDialog {
                 "👨‍👩‍👧  " + T.t("Profiles & kids lock") + ": " + Family.label(),
                 "⏻  " + T.t("Close ZH Play when not used for") + ": " + AutoExit.label(AutoExit.minutes()),
                 "🎙  " + T.t("Voice messages & stickers from phones") + ": " + (VoiceMsg.off() ? T.t("Off") : T.t("On")),
+                "💡  " + T.t("LED strip") + ": " + (LedSync.OFF.equals(LedSync.mode()) ? T.t("Off")
+                        : LedSync.MOVIE.equals(LedSync.mode()) ? T.t("Movie colours") : LedSync.SOUND.equals(LedSync.mode()) ? T.t("Sound") : T.t("Movie + sound")),
                 T.t("ℹ  Phone remote address: http://") + Net.ip() + ":" + RemoteService.PORT};
         new UiDialog(a).setTitle(T.t("⚙  Settings")).setItems(items, new DialogInterface.OnClickListener() {
             @Override
@@ -274,6 +276,9 @@ public final class SettingsDialog {
                         UiKit.makeToast(a, "🎙 " + T.t(VoiceMsg.off() ? "Voice messages & stickers are off: phones can't send them to this TV"
                                 : "Voice messages & stickers are on: they appear on this TV by themselves"), android.widget.Toast.LENGTH_LONG).show();
                         show(a);
+                        break;
+                    case 26:
+                        LedActivity.open(a);
                         break;
                     default:
                         break;
