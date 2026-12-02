@@ -1174,6 +1174,7 @@ public class PlayerActivity extends AppCompatActivity {
     private void onTick() {
         tickN++;
         updateChip();
+        if (mp != null && mp.getLength() > 0) LedScenes.progress(mp.getTime() / (float) mp.getLength());   // end credits (LED strip)
         if (tickN % 2 == 0) updateAudioView();
         if (mp != null && mp.isPlaying()) {
             long tnow = mp.getTime();

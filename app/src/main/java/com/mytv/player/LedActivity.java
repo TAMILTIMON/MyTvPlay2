@@ -49,8 +49,8 @@ public class LedActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private ScrollView scroll;
     private TextView nameLine, addrLine, statusLine, connLine, deviceLine, modeInfo;
-    private TextView screenVal, labVal, motionVal, scenesVal;
-    private LinearLayout scenesPanel;
+    private TextView screenVal, labVal, motionVal, scenesVal, moodVal, moodNow;
+    private LinearLayout scenesPanel, moodPanel;
     private ImageView powerBtn;
     private FrameLayout powerHolder;
     private GlowView glow;
@@ -274,6 +274,16 @@ public class LedActivity extends Activity {
         scenesPanel.setPadding(dp(10), 0, dp(6), dp(8));
         scenesPanel.setVisibility(View.GONE);
         list.addView(scenesPanel);
+        moodVal = listRow(list, "smile", 0xFFF43F5E, T.t("Movie mood"), v -> {
+            boolean show = moodPanel.getVisibility() != View.VISIBLE;
+            moodPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show && moodPanel.getChildCount() > 1) moodPanel.post(() -> moodPanel.getChildAt(1).requestFocus());
+        });
+        moodPanel = new LinearLayout(this);
+        moodPanel.setOrientation(LinearLayout.VERTICAL);
+        moodPanel.setPadding(dp(10), 0, dp(6), dp(8));
+        moodPanel.setVisibility(View.GONE);
+        list.addView(moodPanel);
         sliderRow(list, "sun", 0xFFF59E0B, T.t("Brightness"), "sun", 5, 100, LedSync.brightness(),
                 (val, done) -> Store.putInt("led_bright", val));
         sliderRow(list, "sliders-horizontal", 0xFF3B82F6, T.t("Smoothness"), "sliders-horizontal", 0, 100, LedSync.smoothness(),
@@ -386,6 +396,7 @@ public class LedActivity extends Activity {
         drawLab();
         motionVal.setText(T.t(LedSync.motionOn() ? "On" : "Off"));
         drawScenes();
+        drawMood();
         refresh();
     }
 
@@ -400,6 +411,7 @@ public class LedActivity extends Activity {
         connLine.setTextColor(c ? 0xFF34D399 : 0xFF94A3B8);
         String st = LedSync.OFF.equals(LedSync.mode()) ? T.t("Off — press ⏻ to switch the lights on") : LedSync.status();
         statusLine.setText(st);
+        showMoodNow();
         if (LedCapture.active() != screenShown) drawScreen();
         else if (screenVal.getText().length() == 0) drawScreen();
     }
@@ -676,7 +688,17 @@ public class LedActivity extends Activity {
             {"police", "siren", "Police lights", "Red and blue lights taking turns → red ↔ blue blink", "1"},
             {"heart", "heart-pulse", "Heartbeat", "Dark, still, quiet scene → slow lub-dub pulse", "1"},
             {"breath", "wind", "Breathing", "Colour mode / no video → the colour slowly fades in and out", "0"},
-            {"strobe", "activity", "Strobe on loud beats", "Music modes: a short white flash on each loud beat", "0"}};
+            {"strobe", "activity", "Strobe on loud beats", "Music modes: a short white flash on each loud beat", "0"},
+            {"horror", "ghost", "Horror sting", "A sudden loud sound in a dark scene → sharp red flash", "1"},
+            {"gunfire", "crosshair", "Gunfire", "Several sharp sounds close together → quick white-yellow pops", "0"},
+            {"underwater", "waves", "Underwater", "Mostly blue-green, calm picture → slow blue-cyan waves", "1"},
+            {"sunset", "sunset", "Sunrise / sunset", "Warm golden scene → slow warm amber glow", "1"},
+            {"night", "moon", "Night / moonlight", "Dark blue scene → dim cool moonlight", "1"},
+            {"snow", "snowflake", "Snow / ice", "Mostly white-blue scene → cool white shimmer", "1"},
+            {"space", "orbit", "Space", "Black sky with small bright stars → deep purple with twinkles", "1"},
+            {"rain", "cloud-rain", "Rain / storm", "Grey-blue scene with movement everywhere → dim blue with soft flickers", "0"},
+            {"neon", "disc-3", "Neon / party", "Many bright colours → follows them fast, pulsing", "1"},
+            {"credits", "film", "End credits", "Black screen with text at the end of a video → dim warm white", "1"}};
 
     private void drawScenes() {
         int count = 0;
@@ -712,6 +734,56 @@ public class LedActivity extends Activity {
         w.setText(T.t("Flashing lights: switch off Lightning and Strobe if anyone watching is sensitive to flashing light."));
         w.setPadding(dp(2), dp(10), 0, 0);
         scenesPanel.addView(w);
+    }
+
+    // ================================================================== movie mood
+
+    private void drawMood() {
+        moodVal.setText(LedSync.moodOn() ? (LedSync.moodLabel().isEmpty() ? T.t("On") : LedSync.moodLabel()) : T.t("Off"));
+        moodPanel.removeAllViews();
+        TextView n = text(13, Ui.DIM, false);
+        n.setText(T.t("ZH Play feels the movie's mood over the last 20 seconds — fast cuts and movement, dark or bright, warm or cold colours, quiet or sudden sounds — and tints the glow to match:"));
+        n.setPadding(dp(2), dp(4), 0, dp(4));
+        moodPanel.addView(n);
+        LinearLayout m = row();
+        add(m, pill("smile", T.t("Movie mood") + ": " + T.t(LedSync.moodOn() ? "On" : "Off"), LedSync.moodOn(), v -> {
+            Store.putBool("led_mood", !LedSync.moodOn());
+            drawMood();
+        }));
+        moodPanel.addView(m);
+        String[][] moods = {{"Action", "brighter, punchier colours"}, {"Horror / tense", "dim, deep red, small shudders"},
+                {"Romantic", "soft pink-warm glow, gently breathing"}, {"Happy", "sunny and lively"},
+                {"Sad / emotional", "dim, cool blue"}, {"Mystery", "purple-teal, slowly drifting"}, {"Calm", "warm and steady"}};
+        StringBuilder sb = new StringBuilder();
+        for (String[] x : moods) sb.append("•  ").append(T.t(x[0])).append(" — ").append(T.t(x[1])).append('\n');
+        TextView list = text(13, Ui.TEXT, false);
+        list.setText(sb.toString().trim());
+        list.setPadding(dp(4), dp(8), 0, dp(4));
+        moodPanel.addView(list);
+        if (!LedSync.moodOn()) return;
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(6), 0, 0);
+        TextView t = text(14, Ui.TEXT, false);
+        t.setText(T.t("Mood strength"));
+        t.setPadding(dp(2), 0, dp(10), 0);
+        r.addView(t);
+        UiKit.PillSlider s = new UiKit.PillSlider(this, "smile", 0, 100, false);
+        s.setValue(LedSync.moodStrength());
+        s.setListener((val, done) -> Store.putInt("led_mood_str", val));
+        r.addView(s, new LinearLayout.LayoutParams(0, dp(46), 1));
+        moodPanel.addView(r);
+        moodNow = text(14, Ui.TEXT, true);
+        moodNow.setPadding(dp(2), dp(8), 0, 0);
+        moodPanel.addView(moodNow);
+        showMoodNow();
+    }
+
+    private void showMoodNow() {
+        if (moodNow == null) return;
+        String m = LedSync.moodLabel();
+        moodNow.setText(T.t("Mood right now") + ": " + (m.isEmpty() ? T.t("watching… (needs about 20 seconds of video)") : m));
+        if (moodVal != null && LedSync.moodOn()) moodVal.setText(m.isEmpty() ? T.t("On") : m);
     }
 
     private void toggleMotion() {

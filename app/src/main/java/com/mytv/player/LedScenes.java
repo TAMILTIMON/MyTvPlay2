@@ -1,67 +1,102 @@
 package com.mytv.player;
 
 /**
- * 🎬 Movie effects for the LED strip — ZH Play watches the picture (and hears the sound) and plays
- * a short light effect that fits the scene. Pure Java (testable anywhere).
+ * Movie effects for the LED strip — ZH Play watches the picture (and hears the sound) and plays
+ * a light effect that fits the scene. Pure Java (testable anywhere).
  *
- *  ⚡ Lightning / explosion — the picture suddenly turns bright, or a sudden boom: white (or fire-orange) flash
- *  🔥 Fire        — lots of flickering orange / red in the picture: orange-red flicker
- *  🚨 Police      — red and blue lights taking turns in the picture: red ↔ blue blink
- *  💓 Heartbeat   — a dark, still, quiet scene for a few seconds: a slow double pulse (lub-dub)
- *  🌬 Breathing   — nothing to follow (Colour mode, or no video): the colour slowly fades in and out
- *  ⚡ Strobe      — very loud beats (music modes): a short white flash on each beat
+ * Short moments:  lightning · explosion (horror sting in a dark scene) · gunfire · strobe on loud beats
+ * Lights in the picture:  police lights · fire
+ * Whole scenes:  underwater · sunrise / sunset · night · snow · space · rain · neon / party · end credits
+ * Quiet moments:  heartbeat (dark, still, quiet) · breathing (nothing to follow)
+ * Under all of it the movie's mood ({@link LedMood}) tints the glow.
  */
 final class LedScenes {
     private LedScenes() {
     }
 
-    static final int NONE = 0, LIGHTNING = 1, BOOM = 2, STROBE = 3, POLICE = 4, FIRE = 5, HEART = 6, BREATH = 7;
+    static final int NONE = 0, LIGHTNING = 1, BOOM = 2, STROBE = 3, POLICE = 4, FIRE = 5, HEART = 6, BREATH = 7,
+            HORROR = 8, GUNFIRE = 9, UNDERWATER = 10, SUNSET = 11, NIGHT = 12, SNOW = 13, SPACE = 14, RAIN = 15,
+            NEON = 16, CREDITS = 17;
 
     // ------------------------------------------------------------------ what the picture shows
 
     private static float lumSlow = -1, motionSlow, fireFrac, fireFlicker, prevFireLum = -1;
+    private static float aqua, gold, nightBlue, snow, spots, rainy, neon, credits;   // smoothed scene scores 0..1
     private static float[] prevGray;
     private static long lightningAt, boomAt, strobeAt, policeUntil, darkSince, lastFrameAt;
+    private static int ambient = NONE;
+    private static long ambientSince;
     private static final int PN = 24;
     private static final long[] pt = new long[PN];
     private static final int[] pDom = new int[PN];        // +1 red stronger, -1 blue stronger, 0 neither
     private static int pn;
+    private static volatile float progress = -1;          // how far into the video (0..1; -1 unknown)
+
+    /** How far the video is (ZH Play's player): end credits are only looked for near the end. */
+    static void progress(float p) {
+        progress = p;
+    }
 
     /** One frame (ARGB pixels, ~8–15 a second). */
     static synchronized void frame(int[] px, int w, int h, long now) {
         int n = w * h;
-        double lum = 0, motion = 0, fireLum = 0;
-        int fire = 0, red = 0, blue = 0;
+        double lum = 0, motion = 0, fireLum = 0, sat = 0, rr = 0, bb = 0;
+        int fire = 0, red = 0, blue = 0, aquaN = 0, goldN = 0, whiteN = 0, darkN = 0, spotN = 0, satN = 0,
+                lit = 0, blueLit = 0, moving = 0;
+        int[] hueBins = new int[12];
         float[] g = new float[n];
         float[] hsv = new float[3];
+        boolean hasPrev = prevGray != null && prevGray.length == n;
         for (int i = 0; i < n; i++) {
             int p = px[i];
             int r = (p >> 16) & 255, gg = (p >> 8) & 255, b = p & 255;
             float l = (0.299f * r + 0.587f * gg + 0.114f * b) / 255f;
             g[i] = l;
             lum += l;
-            if (prevGray != null && prevGray.length == n) motion += Math.abs(l - prevGray[i]);
+            rr += r;
+            bb += b;
+            if (hasPrev) {
+                float d = Math.abs(l - prevGray[i]);
+                motion += d;
+                if (d > 0.08f) moving++;
+            }
             hsv(r, gg, b, hsv);
-            float hue = hsv[0], sat = hsv[1], val = hsv[2];
-            if (sat > 0.55f && val > 0.35f && (hue <= 40 || hue >= 345)) {
+            float hue = hsv[0], s = hsv[1], val = hsv[2];
+            sat += s;
+            if (val < 0.12f) darkN++;
+            else {
+                lit++;
+                if (hue >= 190 && hue <= 260 && s > 0.25f) blueLit++;
+            }
+            if (s > 0.55f && val > 0.35f && (hue <= 40 || hue >= 345)) {
                 fire++;
                 fireLum += l;
             }
-            if (sat > 0.6f && val > 0.45f) {
+            if (s > 0.6f && val > 0.45f) {
                 if (hue <= 12 || hue >= 345) red++;
                 else if (hue >= 200 && hue <= 250) blue++;
             }
+            if (s > 0.35f && val > 0.2f && hue >= 165 && hue <= 215) aquaN++;
+            if (s > 0.4f && val > 0.45f && hue >= 22 && hue <= 55) goldN++;
+            if (s < 0.18f && val > 0.72f) whiteN++;
+            if (val > 0.75f && s < 0.5f) spotN++;
+            if (s > 0.5f && val > 0.4f) {
+                satN++;
+                hueBins[(int) (hue / 30) % 12]++;
+            }
         }
         lum /= n;
-        motion = prevGray != null && prevGray.length == n ? motion / n * 255 : 0;
+        sat /= n;
+        motion = hasPrev ? motion / n * 255 : 0;
         prevGray = g;
         if (lumSlow < 0) lumSlow = (float) lum;
         lastFrameAt = now;
+        float darkF = darkN / (float) n, whiteF = whiteN / (float) n, spotF = spotN / (float) n;
 
-        // ⚡ lightning: a sudden jump to bright, from a darker scene
+        // lightning: a sudden jump to bright, from a darker scene
         if (lum - lumSlow > 0.22f && lum > 0.4f && lumSlow < 0.35f) lightningAt = now;
 
-        // 🔥 fire: plenty of orange / red that flickers (a still sunset doesn't)
+        // fire: plenty of orange / red that flickers (a still sunset doesn't)
         float ff = fire / (float) n;
         fireFrac = fireFrac * 0.7f + ff * 0.3f;
         float fl = fire > 0 ? (float) (fireLum / fire) : 0;
@@ -69,7 +104,7 @@ final class LedScenes {
         else fireFlicker *= 0.8f;
         prevFireLum = fl;
 
-        // 🚨 police: red and blue taking turns
+        // police: red and blue taking turns
         float rf = red / (float) n, bf = blue / (float) n;
         int dom = rf > 0.03f && rf > bf * 2 ? 1 : bf > 0.03f && bf > rf * 2 ? -1 : 0;
         if (pn == PN) {
@@ -90,25 +125,90 @@ final class LedScenes {
         }
         if (turns >= 3 && reds >= 2 && blues >= 2) policeUntil = now + 1500;
 
-        // 💓 dark and still (and quiet, when the sound can be heard)
+        // whole scenes (smoothed over ~1–2 s so they don't flap)
+        int colours = 0;
+        for (int c : hueBins) if (c > Math.max(4, satN / 12)) colours++;
+        float k = 0.12f;
+        aqua += ((aquaN / (float) n > 0.45f && motionSlow < 6 ? 1 : 0) - aqua) * k;
+        gold += ((goldN / (float) n > 0.35f && fireFlicker < 0.012f ? 1 : 0) - gold) * k;
+        nightBlue += ((lumSlow > 0.03f && lumSlow < 0.2f && lit > n / 10 && blueLit > lit * 0.45f ? 1 : 0) - nightBlue) * k;
+        snow += ((whiteF > 0.45f && bb >= rr * 0.95 ? 1 : 0) - snow) * k;
+        spots += ((darkF > 0.75f && spotF > 0.001f && spotF < 0.03f && motionSlow < 2.5f ? 1 : 0) - spots) * k;
+        rainy += ((lum > 0.08f && lum < 0.38f && sat < 0.2f && bb > rr && moving > n / 4 && motion < 45 ? 1 : 0) - rainy) * k;
+        neon += ((sat > 0.5f && colours >= 4 && lum > 0.2f ? 1 : 0) - neon) * k;
+        credits += ((progress > 0.88f && darkF > 0.75f && whiteF > 0.005f && whiteF < 0.2f && satN < n / 50 ? 1 : 0) - credits) * 0.08f;
+
+        int pick = credits > 0.6f ? CREDITS : aqua > 0.6f ? UNDERWATER : snow > 0.6f ? SNOW : spots > 0.6f ? SPACE
+                : nightBlue > 0.6f ? NIGHT : rainy > 0.6f ? RAIN : gold > 0.6f ? SUNSET : neon > 0.6f ? NEON : NONE;
+        if (pick != ambient && (ambient == NONE || now - ambientSince > 3000 || pick != NONE && score(ambient) < 0.4f)) {
+            ambient = pick;                                             // hold each one ≥ 3 s
+            ambientSince = now;
+        } else if (pick == NONE && ambient != NONE && score(ambient) < 0.3f) {
+            ambient = NONE;
+            ambientSince = now;
+        }
+
+        // dark and still (and quiet, when the sound can be heard)
         motionSlow = motionSlow * 0.8f + (float) motion * 0.2f;
         lumSlow = lumSlow * 0.9f + (float) lum * 0.1f;
         boolean dark = lumSlow < 0.12f && motionSlow < 3f && (soundRaw < 0 || soundRaw < 0.05f);
         if (!dark) darkSince = 0;
         else if (darkSince == 0) darkSince = now;
+
+        LedMood.frame((float) lum, (float) sat, (float) ((rr - bb) / n / 255), (float) motion, now);
+    }
+
+    private static float score(int s) {
+        switch (s) {
+            case CREDITS:
+                return credits;
+            case UNDERWATER:
+                return aqua;
+            case SNOW:
+                return snow;
+            case SPACE:
+                return spots;
+            case NIGHT:
+                return nightBlue;
+            case RAIN:
+                return rainy;
+            case SUNSET:
+                return gold;
+            case NEON:
+                return neon;
+            default:
+                return 0;
+        }
     }
 
     // ------------------------------------------------------------------ what the sound does
 
     private static volatile float soundRaw = -1;
     private static float soundSlow = 0.05f;
+    private static final long[] spikes = new long[8];
+    private static int spikeN;
+    private static long gunUntil, lastSpike;
 
     /** The TV's loudness (0..1) and whether this is a beat; ~15 a second (only when the sound can be heard). */
     static synchronized void sound(float raw, boolean beat, long now) {
         soundRaw = raw;
-        if (raw > 0.28f && raw > soundSlow * 3.2f) boomAt = now;          // 💥 a sudden boom
+        boolean spike = raw > 0.2f && raw > soundSlow * 2.6f;
+        if (raw > 0.28f && raw > soundSlow * 3.2f) boomAt = now;          // a sudden boom
+        // gunfire: several short sharp spikes close together
+        if (spike && now - lastSpike > 90) {
+            lastSpike = now;
+            if (spikeN == spikes.length) {
+                System.arraycopy(spikes, 1, spikes, 0, spikes.length - 1);
+                spikeN--;
+            }
+            spikes[spikeN++] = now;
+            int recent = 0;
+            for (int i = 0; i < spikeN; i++) if (now - spikes[i] < 1300) recent++;
+            if (recent >= 3) gunUntil = now + 700;
+        }
         soundSlow = soundSlow * 0.97f + raw * 0.03f;
         if (beat && raw > 0.3f) strobeAt = now;
+        LedMood.sound(raw, spike, now);
     }
 
     // ------------------------------------------------------------------ the light to show
@@ -116,6 +216,8 @@ final class LedScenes {
     /** Which effects are switched on. */
     static final class On {
         boolean lightning = true, fire = true, police = true, heart = true, breath, strobe;
+        boolean horror = true, gunfire, underwater = true, sunset = true, night = true, snow = true, space = true,
+                rain, neon = true, credits = true;
     }
 
     /**
@@ -124,38 +226,93 @@ final class LedScenes {
      */
     static synchronized float[] apply(long now, int r, int g, int b, float level, boolean picture, boolean musicMode, On on) {
         long t;
-        // ⚡ lightning: flash – dark – flash, then back
+        boolean darkScene = lumSlow >= 0 && lumSlow < 0.15f;
+        // lightning: flash – dark – flash, then back
         if (on.lightning && picture && (t = now - lightningAt) < 450) {
             if (t < 90) return out(255, 255, 255, 1f, 1, LIGHTNING);
             if (t < 180) return out(200, 210, 255, 0.15f, 1, LIGHTNING);
             if (t < 270) return out(255, 255, 255, 0.85f, 1, LIGHTNING);
             return out(r, g, b, level, 0, LIGHTNING);                  // fade back
         }
-        // 💥 a boom: warm flash, fading out
-        if (on.lightning && (t = now - boomAt) < 500) {
-            float k = 1f - t / 500f;
-            return out(255, Math.round(150 + 60 * k), Math.round(60 * k), Math.max(level, 0.35f + 0.65f * k), 1, BOOM);
+        // gunfire: quick white-yellow pops on each shot
+        if (on.gunfire && now < gunUntil) {
+            boolean pop = now - lastSpike < 70;
+            return out(255, 225, 140, pop ? 1f : Math.max(0.15f, level * 0.5f), 1, GUNFIRE);
         }
-        // ⚡ strobe on loud beats (music modes only)
+        // a boom: in a dark scene a red horror sting, otherwise a warm explosion flash
+        if ((t = now - boomAt) < 500) {
+            float k = 1f - t / 500f;
+            if (on.horror && picture && darkScene)
+                return out(255, 0, Math.round(10 * k), Math.max(0.08f, k), 1, HORROR);
+            if (on.lightning)
+                return out(255, Math.round(150 + 60 * k), Math.round(60 * k), Math.max(level, 0.35f + 0.65f * k), 1, BOOM);
+        }
+        // strobe on loud beats (music modes only)
         if (on.strobe && musicMode && (t = now - strobeAt) < 70) return out(255, 255, 255, 1f, 1, STROBE);
-        // 🚨 police lights
+        // police lights
         if (on.police && picture && now < policeUntil) {
             boolean redTurn = (now / 250) % 2 == 0;
             return redTurn ? out(255, 0, 0, 1f, 1, POLICE) : out(0, 40, 255, 1f, 1, POLICE);
         }
-        // 🔥 fire flicker
-        if (on.fire && picture && fireFrac > 0.3f && fireFlicker > 0.015f && now - lastFrameAt < 1500) {
+        boolean fresh = now - lastFrameAt < 1500;
+        // fire flicker
+        if (on.fire && picture && fresh && fireFrac > 0.3f && fireFlicker > 0.015f) {
             double s = Math.sin(now / 37.0) * 0.5 + Math.sin(now / 91.0 + 1.7) * 0.3 + Math.sin(now / 13.0 + 0.4) * 0.2;
             float f = (float) (s + 1) / 2;                               // 0..1, irregular
             return out(255, Math.round(55 + 95 * f), Math.round(8 * f), 0.5f + 0.5f * f, 1, FIRE);
         }
-        // 💓 heartbeat in a dark, still scene
-        if (on.heart && picture && darkSince != 0 && now - darkSince > 3000 && now - lastFrameAt < 1500) {
+        // whole scenes
+        if (picture && fresh && ambient != NONE) {
+            double sl = Math.sin(now * Math.PI / 3000.0);                // a slow wave (6 s)
+            switch (ambient) {
+                case CREDITS:
+                    if (on.credits) return out(255, 196, 140, 0.18f, 0, CREDITS);
+                    break;
+                case UNDERWATER:
+                    if (on.underwater) {
+                        float w = (float) (sl + 1) / 2;
+                        return out(0, Math.round(150 + 70 * w), Math.round(200 + 55 * (1 - w)), 0.45f + 0.35f * w, 0, UNDERWATER);
+                    }
+                    break;
+                case SNOW:
+                    if (on.snow) {
+                        float sh = (float) (Math.sin(now / 53.0) * Math.sin(now / 131.0));
+                        return out(205, 228, 255, 0.75f + 0.12f * sh, 0, SNOW);
+                    }
+                    break;
+                case SPACE:
+                    if (on.space) {
+                        float tw = (float) Math.max(0, Math.sin(now / 97.0) * Math.sin(now / 241.0 + 2));
+                        return out(Math.round(70 + 120 * tw), Math.round(25 + 150 * tw), 200, 0.25f + 0.45f * tw, 0, SPACE);
+                    }
+                    break;
+                case NIGHT:
+                    if (on.night) return out(55, 85, 255, 0.22f + 0.04f * (float) sl, 0, NIGHT);
+                    break;
+                case RAIN:
+                    if (on.rain) {
+                        float fl = (float) Math.max(0, Math.sin(now / 71.0) * Math.sin(now / 173.0 + 1));
+                        return out(80, 110, 210, 0.25f + 0.25f * fl, 0, RAIN);
+                    }
+                    break;
+                case SUNSET:
+                    if (on.sunset) return out(255, 135, 35, 0.65f + 0.3f * (float) ((sl + 1) / 2), 0, SUNSET);
+                    break;
+                case NEON:
+                    if (on.neon) {                                        // jump straight to the picture's colours, pulsing
+                        float pu = (float) ((Math.sin(now / 120.0) + 1) / 2);
+                        return out(r, g, b, Math.min(1f, Math.max(level, 0.6f) * (0.8f + 0.2f * pu)), 1, NEON);
+                    }
+                    break;
+            }
+        }
+        // heartbeat in a dark, still scene
+        if (on.heart && picture && fresh && darkSince != 0 && now - darkSince > 3000) {
             long p = now % 1100;
             float k = p < 120 ? 1f : p < 250 ? 0.25f : p < 370 ? 0.75f : 0.12f;
             return out(210, 0, 25, 0.12f + 0.55f * k, 1, HEART);
         }
-        // 🌬 breathing when there's no picture to follow
+        // breathing when there's no picture to follow
         if (on.breath && !picture && !musicMode) {
             double s = Math.sin(now * Math.PI / 4000.0);
             return out(r, g, b, level * (float) (0.15 + 0.85 * s * s), 0, BREATH);
@@ -197,6 +354,26 @@ final class LedScenes {
                 return T.t("Heartbeat");
             case BREATH:
                 return T.t("Breathing");
+            case HORROR:
+                return T.t("Horror sting");
+            case GUNFIRE:
+                return T.t("Gunfire");
+            case UNDERWATER:
+                return T.t("Underwater");
+            case SUNSET:
+                return T.t("Sunrise / sunset");
+            case NIGHT:
+                return T.t("Night");
+            case SNOW:
+                return T.t("Snow");
+            case SPACE:
+                return T.t("Space");
+            case RAIN:
+                return T.t("Rain");
+            case NEON:
+                return T.t("Neon / party");
+            case CREDITS:
+                return T.t("End credits");
             default:
                 return "";
         }
@@ -210,8 +387,14 @@ final class LedScenes {
         prevFireLum = -1;
         prevGray = null;
         lightningAt = boomAt = strobeAt = policeUntil = darkSince = lastFrameAt = 0;
+        aqua = gold = nightBlue = snow = spots = rainy = neon = credits = 0;
+        ambient = NONE;
+        ambientSince = 0;
         pn = 0;
         soundRaw = -1;
         soundSlow = 0.05f;
+        spikeN = 0;
+        gunUntil = lastSpike = 0;
+        LedMood.reset();
     }
 }

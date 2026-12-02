@@ -100,7 +100,32 @@ final class LedSync {
         o.heart = sceneOn("heart", true);
         o.breath = sceneOn("breath", false);
         o.strobe = sceneOn("strobe", false);
+        o.horror = sceneOn("horror", true);
+        o.gunfire = sceneOn("gunfire", false);
+        o.underwater = sceneOn("underwater", true);
+        o.sunset = sceneOn("sunset", true);
+        o.night = sceneOn("night", true);
+        o.snow = sceneOn("snow", true);
+        o.space = sceneOn("space", true);
+        o.rain = sceneOn("rain", false);
+        o.neon = sceneOn("neon", true);
+        o.credits = sceneOn("credits", true);
         return o;
+    }
+
+    /** The movie's mood tints the glow (action, horror, romantic, happy, sad, mystery, calm). */
+    static boolean moodOn() {
+        return Store.getBool("led_mood", true);
+    }
+
+    /** How strongly the mood tints the glow, 0..100. */
+    static int moodStrength() {
+        return Store.getInt("led_mood_str", 40);
+    }
+
+    /** The mood felt right now, in words ("" while still watching). */
+    static String moodLabel() {
+        return moodOn() && LedMood.known() ? LedMood.name(LedMood.mood()) : "";
     }
 
     private static volatile long holdUntil;
@@ -156,6 +181,7 @@ final class LedSync {
     /** ZH Play's player: this is where the movie is drawn (null when the player closes). */
     static void setVideo(View v) {
         video = new WeakReference<>(v);
+        if (v == null) LedScenes.progress(-1);
     }
 
     private static HandlerThread thread;
@@ -274,9 +300,16 @@ final class LedSync {
         // 🎬 movie effects: lightning, explosion, strobe, police lights, fire, heartbeat, breathing
         int scene = LedScenes.NONE;
         boolean instant = false;
-        if (scenesOn()) {
+        if (moodOn() && movie) {                                 // the movie's mood under everything
+            float[] md = LedMood.tint(target[0], target[1], target[2], level, moodStrength() / 100f, now);
+            target = new int[]{Math.round(md[0]), Math.round(md[1]), Math.round(md[2])};
+            level = md[3];
+        }
+        if (scenesOn() || moodOn()) {
             float raw = soundOn() ? LedSound.raw() : LedSound.peek();
             if (raw >= 0) LedScenes.sound(raw, soundOn() && LedSound.beatNow(), now);
+        }
+        if (scenesOn()) {
             float[] e = LedScenes.apply(now, target[0], target[1], target[2], level, movie, soundOn(), sceneFlags());
             scene = (int) e[5];
             if (scene != LedScenes.NONE) {
@@ -308,6 +341,7 @@ final class LedSync {
                 : LedCapture.wanted() && !LedCapture.active() ? T.t("Screen follow is waiting for permission — open LED strip and allow it again")
                 : T.t("On — start a video in ZH Play to follow its colours");
         if (scene != LedScenes.NONE && LedStrip.connected()) status = LedScenes.name(scene) + "  ·  " + status;
+        if (movie && LedStrip.connected() && !moodLabel().isEmpty()) status += "  ·  " + T.t("Mood") + ": " + moodLabel();
     }
 
     // ================================================================== movie colours
@@ -339,7 +373,7 @@ final class LedSync {
         b.getPixels(px, 0, w, 0, 0, w, hh);
         long now = System.currentTimeMillis();
         if (motionOn()) LedMotion.picture(px, w, hh, now);
-        if (scenesOn()) LedScenes.frame(px, w, hh, now);
+        if (scenesOn() || moodOn()) LedScenes.frame(px, w, hh, now);
         float[] res = frameColor(px, w, hh);
         if (res[3] >= 0) movieRgb = new int[]{(int) res[0], (int) res[1], (int) res[2]};
         movieLevel = res[4];
@@ -351,7 +385,7 @@ final class LedSync {
         lastScreen = now;
         if (motionOn()) LedMotion.picture(px, w, hh, now);
         if (!movieOn()) return;
-        if (scenesOn()) LedScenes.frame(px, w, hh, now);
+        if (scenesOn() || moodOn()) LedScenes.frame(px, w, hh, now);
         float[] res = frameColor(px, w, hh);
         if (res[3] >= 0) movieRgb = new int[]{(int) res[0], (int) res[1], (int) res[2]};
         movieLevel = res[4];
