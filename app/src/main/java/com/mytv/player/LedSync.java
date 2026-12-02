@@ -528,19 +528,24 @@ final class LedSync {
      * (or left / right) are found and left out. {x0, y0, x1, y1}. At most 35 % per side. Pure Java.
      */
     static int[] pictureArea(int[] px, int w, int h) {
-        // a row / column is "bar" when almost all of it is near-black (a logo or subtitles in the bar are allowed)
+        // a row / column is "bar" when nearly all of it is really black (a logo / subtitles in it are allowed)
         boolean[] dark = new boolean[w * h];
         for (int i = 0; i < w * h; i++) {
             int p = px[i];
             float l = (0.299f * ((p >> 16) & 255) + 0.587f * ((p >> 8) & 255) + 0.114f * (p & 255)) / 255f;
-            dark[i] = l < 0.10f;
+            dark[i] = l < 0.07f;
         }
-        // from each edge inwards; a line or two of subtitles / a logo inside the bar doesn't end it
         int top = edge(dark, w, h, 0, 1, true), bot = edge(dark, w, h, h - 1, -1, true);
         int left = edge(dark, w, h, 0, 1, false), right = edge(dark, w, h, w - 1, -1, false);
-        if (top + bot >= h * 0.8f) top = bot = 0;                // (almost) all dark: a dark scene, not bars
-        if (left + right >= w * 0.8f) left = right = 0;
-        return new int[]{left, top, w - right, h - bot};
+        // real movie bars are the same on both sides (subtitles may make one look smaller: take the smaller)
+        int tb = Math.abs(top - bot) <= Math.max(2, h / 12) || Math.min(top, bot) >= 2 ? Math.min(top, bot) : 0;
+        int lr = Math.abs(left - right) <= Math.max(2, w / 16) || Math.min(left, right) >= 2 ? Math.min(left, right) : 0;
+        if (tb < 2) tb = 0;                                      // one dark line is not a bar
+        if (lr < 2) lr = 0;
+        // the whole picture dark (night scene / fade): no bars can be told from it
+        if (tb * 2 >= h * 0.6f) tb = 0;
+        if (lr * 2 >= w * 0.6f) lr = 0;
+        return new int[]{lr, tb, w - lr, h - tb};
     }
 
     // ------------------------------------------------------------------ picture area chosen by the viewer
@@ -630,7 +635,7 @@ final class LedSync {
 
     /** How many rows (or columns) from this edge are bar. */
     private static int edge(boolean[] d, int w, int h, int start, int step, boolean rows) {
-        int n = rows ? h : w, max = Math.round(n * 0.45f), bar = 0, gap = 0;
+        int n = rows ? h : w, max = Math.round(n * 0.3f), bar = 0, gap = 0;
         for (int i = 0; i < max; i++) {
             int at = start + i * step;
             boolean dk = rows ? rowDark(d, w, at) : colDark(d, w, h, at);
@@ -638,9 +643,7 @@ final class LedSync {
                 bar = i + 1;
                 gap = 0;
             } else if (bar > 0 && ++gap <= 2) {
-                // maybe subtitles in the bar: look further
-            } else if (bar == 0 && i < 2) {
-                // a logo right at the edge: look further
+                // subtitles inside the bar: look one or two lines further
             } else break;
         }
         return bar;
@@ -649,13 +652,13 @@ final class LedSync {
     private static boolean rowDark(boolean[] d, int w, int y) {
         int n = 0;
         for (int x = 0; x < w; x++) if (d[y * w + x]) n++;
-        return n >= w * 0.88f;
+        return n >= w * 0.94f;
     }
 
     private static boolean colDark(boolean[] d, int w, int h, int x) {
         int n = 0;
         for (int y = 0; y < h; y++) if (d[y * w + x]) n++;
-        return n >= h * 0.88f;
+        return n >= h * 0.94f;
     }
 
     private static int[] area;                                   // the picture area, kept steady between frames
@@ -665,23 +668,37 @@ final class LedSync {
     private static synchronized int[] steadyArea(int[] px, int w, int h) {
         int[] a = pictureArea(px, w, h);
         if (area == null || areaW != w || areaH != h) {
-            area = a;
+            area = new int[]{0, 0, w, h};                        // start with the whole picture
             areaW = w;
             areaH = h;
-            return a.clone();
+            cand = null;
+            candN = 0;
         }
-        boolean flat = a[0] == 0 && a[1] == 0 && a[2] == w && a[3] == h;
-        if (flat && (area[1] > 0 || area[0] > 0)) {
-            // a dark frame can hide the bars: keep the last ones unless bright content reached the edge
-            float edge = 0;
-            for (int x = 0; x < w; x++) {
-                int p = px[x];
-                edge += (0.299f * ((p >> 16) & 255) + 0.587f * ((p >> 8) & 255) + 0.114f * (p & 255)) / 255f;
-            }
-            if (edge / w < 0.25f) return area.clone();
+        if (java.util.Arrays.equals(a, area)) {
+            candN = 0;
+            return area.clone();
         }
-        for (int i = 0; i < 4; i++) area[i] = Math.round(area[i] * 0.6f + a[i] * 0.4f);
+        // a dark frame shows no bars: keep what we had
+        boolean none = a[0] == 0 && a[1] == 0 && a[2] == w && a[3] == h;
+        if (none && !hasPicture(px)) return area.clone();
+        if (cand != null && near(cand, a)) candN++;
+        else {
+            cand = a;
+            candN = 1;
+        }
+        if (candN >= 8) {                                        // the same for ~1 s: the movie really changed shape
+            area = a.clone();
+            candN = 0;
+        }
         return area.clone();
+    }
+
+    private static int[] cand;
+    private static int candN;
+
+    private static boolean near(int[] a, int[] b) {
+        for (int i = 0; i < 4; i++) if (Math.abs(a[i] - b[i]) > 1) return false;
+        return true;
     }
 
     // (own HSV maths so frameColor needs nothing from Android)
