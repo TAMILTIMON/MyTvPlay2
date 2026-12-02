@@ -58,6 +58,7 @@ final class LedSound {
     /** The TV's loudness from screen-follow's stereo sound (used when the visualizer can't hear the TV). */
     static void feed(float level, long now) {
         fed = level;
+        raw = level;
         fedAt = now;
     }
 
@@ -90,12 +91,40 @@ final class LedSound {
         return (float) Math.sqrt(s / Math.max(1, n)) / 128f;
     }
 
+    private static volatile float raw = -1;
+    private static volatile boolean beat;
+
+    /** The newest loudness heard (0..1; -1 = nothing heard yet). */
+    static float raw() {
+        return raw;
+    }
+
+    /** The newest step was a beat. */
+    static boolean beatNow() {
+        return beat;
+    }
+
+    /** Loudness for the movie effects when no music mode is on (no pulsing): the visualizer, if open. */
+    static float peek() {
+        if (vis == null) return System.currentTimeMillis() - fedAt < 500 ? fed : -1;
+        try {
+            if (vis.getWaveForm(buf) != Visualizer.SUCCESS) return -1;
+            return raw = rms(buf, buf.length);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
     /** One step of the pulse / beat logic (called ~15 times a second). Pure Java. */
     static float next(float level) {
+        raw = level;
         fast = fast * 0.5f + level * 0.5f;                        // now
         slow = slow * 0.97f + level * 0.03f;                      // the last couple of seconds
-        if (fast > slow * 1.6f && fast > 0.04f && flash < 0.3f) flash = 1f;   // a beat
-        else flash *= 0.72f;
+        beat = false;
+        if (fast > slow * 1.6f && fast > 0.04f && flash < 0.3f) {
+            flash = 1f;                                           // a beat
+            beat = true;
+        } else flash *= 0.72f;
         if (level < 0.004f) quietTicks++;
         else quietTicks = 0;
         if (quietTicks > 20) return 0.25f;                        // silence: softly lit

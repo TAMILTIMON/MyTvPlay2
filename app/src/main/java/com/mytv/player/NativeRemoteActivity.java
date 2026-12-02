@@ -440,6 +440,37 @@ public class NativeRemoteActivity extends AppCompatActivity {
         return keys;
     }
 
+    /** Jump the TV's video to an exact time: 1:23:45, 23:45, or 45 (minutes). */
+    private void goToTime() {
+        final EditText e = new EditText(this);
+        e.setHint("1:23:45  ·  23:45  ·  45 (min)");
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_TIME);
+        e.setGravity(Gravity.CENTER);
+        e.setTextSize(24);
+        long len = S == null ? 0 : S.optLong("len"), pos = S == null ? 0 : S.optLong("pos");
+        new UiDialog(this).setTitle(T.t("Go to time") + (len > 0 ? "  (" + Net.fmtTime(pos) + " / " + Net.fmtTime(len) + ")" : ""))
+                .setView(e)
+                .setPositiveButton(T.t("Go"), (d, w) -> {
+                    long ms = Intro.parseTime(e.getText().toString());
+                    if (ms < 0) toast(T.t("Type a time like 1:23:45 or 23:45"));
+                    else if (len > 0 && ms >= len) toast(T.t("The video is only") + " " + Net.fmtTime(len));
+                    else cmd("seek", String.valueOf(ms));
+                })
+                .setNegativeButton(T.t("Cancel"), null).show();
+        e.requestFocus();
+    }
+
+    /** Skip-intro settings (they're saved on the TV, per series). */
+    private void introMenu() {
+        String[] items = {T.t("Skip intro: On"), T.t("Skip intro: Off"), T.t("Skip automatically: On"),
+                T.t("Skip automatically: Off (show the button)"), T.t("Forget this series' intro")};
+        String[][] cmds = {{"introon", "1"}, {"introon", "0"}, {"introauto", "1"}, {"introauto", "0"}, {"introclear", ""}};
+        new UiDialog(this).setTitle(T.t("Skip intro"))
+                .setItems(items, (d, w) -> cmd(cmds[w][0], cmds[w][1]))
+                .setNegativeButton(T.t("Close"), null).show();
+    }
+
     private void typeLive(String t) {
         line().text(t);
     }
@@ -669,6 +700,20 @@ public class NativeRemoteActivity extends AppCompatActivity {
         expandBox.addView(iconRow(new String[]{"bookmark-plus", "bookmark", "camera", "audio-lines", "rotate-ccw"},
                 new Runnable[]{() -> cmd("bmadd", ""), this::bookmarkList, () -> cmd("screenshot", ""),
                         () -> cmd("audioonly", ""), () -> cmd("jump", "-30000")}, 42));
+        // ⏱ time jump: exact time, or big steps
+        Button goBtn = btn(T.t("Go to time"), true, v -> goToTime());
+        goBtn.setCompoundDrawablesWithIntrinsicBounds(new UiKit.Icon(this, "clock", 16, Color.WHITE), null, null, null);
+        full(expandBox, goBtn);
+        row(expandBox, btn("−5 min", false, v -> cmd("jump", "-300000")), btn("−1 min", false, v -> cmd("jump", "-60000")),
+                btn("+1 min", false, v -> cmd("jump", "60000")), btn("+5 min", false, v -> cmd("jump", "300000")),
+                btn("+10 min", false, v -> cmd("jump", "600000")));
+        tLeft.setOnClickListener(v -> goToTime());
+        // ⏩ skip intro for this series
+        Button inS = btn(T.t("Intro starts here"), false, v -> cmd("introstart", ""));
+        Button inE = btn(T.t("Intro ends here"), false, v -> cmd("introend", ""));
+        Button inM = btn(T.t("Skip intro…"), false, v -> introMenu());
+        inS.setCompoundDrawablesWithIntrinsicBounds(new UiKit.Icon(this, "skip-forward", 14, Ui.TEXT), null, null, null);
+        row(expandBox, inS, inE, inM);
         repBtn = btn("", false, v -> cmd("repeat", ""));
         shufBtn = btn("", false, v -> cmd("shuffle", ""));
         repBtn.setCompoundDrawablesWithIntrinsicBounds(new UiKit.Icon(this, "repeat", 16, Ui.TEXT), null, null, null);

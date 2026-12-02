@@ -83,7 +83,33 @@ final class LedSync {
         return Store.getInt("led_fx_ms", 1500);
     }
 
+    /** 🎬 Movie effects (lightning, fire, police lights, heartbeat, breathing, strobe). */
+    static boolean scenesOn() {
+        return Store.getBool("led_scenes", true);
+    }
+
+    static boolean sceneOn(String key, boolean def) {
+        return Store.getBool("led_sc_" + key, def);
+    }
+
+    private static LedScenes.On sceneFlags() {
+        LedScenes.On o = new LedScenes.On();
+        o.lightning = sceneOn("lightning", true);
+        o.fire = sceneOn("fire", true);
+        o.police = sceneOn("police", true);
+        o.heart = sceneOn("heart", true);
+        o.breath = sceneOn("breath", false);
+        o.strobe = sceneOn("strobe", false);
+        return o;
+    }
+
     private static volatile long holdUntil;
+    private static volatile int runDir;
+
+    /** The moving light is running right (+1) / left (-1) now, or 0 — for the preview picture. */
+    static int runningDir() {
+        return runDir;
+    }
 
     /** The LED strip screen is trying effects: don't send colours for a while. */
     static void hold(long ms) {
@@ -162,6 +188,7 @@ final class LedSync {
         h = null;
         LedSound.close();
         LedMotion.reset();
+        LedScenes.reset();
         fxUntil = 0;
         LedStrip.disconnect();
     }
@@ -203,7 +230,8 @@ final class LedSync {
         // the LED strip screen is trying effects: leave the strip alone, then back to colours
         if (now < holdUntil) {
             holding = true;
-            status = "🧪 " + T.t("Trying effects…");
+            status = T.t("Trying effects…");
+            runDir = 0;
             return;
         }
         if (holding) {
@@ -223,13 +251,15 @@ final class LedSync {
         }
         if (fxUntil != 0) {
             if (now < fxUntil) {
-                status = (fxDir > 0 ? "➡ " : "⬅ ") + T.t("Moving light");
+                status = T.t("Moving light") + (fxDir > 0 ? " →" : " ←");
+                runDir = fxDir;
                 return;
             }
             fxUntil = 0;
             if (LedStrip.connected()) LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));   // back to colours
             sentR = -1;
         }
+        runDir = 0;
         int[] target;
         float level;
         if (movie && movieRgb != null) {
@@ -241,9 +271,23 @@ final class LedSync {
             level = 1f;
         }
         if (soundOn()) level *= LedSound.intensity();           // pulse with the music, flash on the beat
-        float k = 1f - smoothness() / 120f;                       // 1 = instant … 0.17 = very smooth
+        // 🎬 movie effects: lightning, explosion, strobe, police lights, fire, heartbeat, breathing
+        int scene = LedScenes.NONE;
+        boolean instant = false;
+        if (scenesOn()) {
+            float raw = soundOn() ? LedSound.raw() : LedSound.peek();
+            if (raw >= 0) LedScenes.sound(raw, soundOn() && LedSound.beatNow(), now);
+            float[] e = LedScenes.apply(now, target[0], target[1], target[2], level, movie, soundOn(), sceneFlags());
+            scene = (int) e[5];
+            if (scene != LedScenes.NONE) {
+                target = new int[]{(int) e[0], (int) e[1], (int) e[2]};
+                level = e[3];
+                instant = e[4] > 0;
+            }
+        }
+        float k = instant ? 1f : 1f - smoothness() / 120f;       // 1 = instant … 0.17 = very smooth
         for (int i = 0; i < 3; i++) cur[i] += (target[i] - cur[i]) * k;
-        curLevel += (level - curLevel) * (soundOn() ? Math.max(k, 0.6f) : k);
+        curLevel += (level - curLevel) * (instant ? 1f : soundOn() ? Math.max(k, 0.6f) : k);
         int r = Math.round(cur[0]), g = Math.round(cur[1]), b = Math.round(cur[2]);
         int l = Math.round(255 * brightness() / 100f * Math.max(0.02f, Math.min(1f, curLevel)));
         boolean changed = Math.abs(r - sentR) + Math.abs(g - sentG) + Math.abs(b - sentB) > 3 || Math.abs(l - sentL) > 3;
@@ -257,12 +301,13 @@ final class LedSync {
             lastSent = now;
         }
         status = !LedStrip.connected() ? T.t("Waiting for the LED strip…")
-                : movie ? (screen ? "📺 " + T.t("Following the screen") : "🎬 " + T.t("Following the movie"))
-                        + (soundOn() ? " + 🎵" : "") + (motionOn() ? " + ↔" : "")
-                : soundOn() ? (LedSound.hearing() ? "🎵 " + T.t("Following the sound") : "⚠ " + T.t("This TV doesn't share its sound"))
-                : COLOR.equals(mode()) ? "🎨 " + T.t("Solid colour")
+                : movie ? (screen ? T.t("Following the screen") : T.t("Following the movie"))
+                        + (soundOn() ? " + " + T.t("sound") : "") + (motionOn() ? " + " + T.t("moving light") : "")
+                : soundOn() ? (LedSound.hearing() ? T.t("Following the sound") : T.t("This TV doesn't share its sound"))
+                : COLOR.equals(mode()) ? T.t("Solid colour")
                 : LedCapture.wanted() && !LedCapture.active() ? T.t("Screen follow is waiting for permission — open LED strip and allow it again")
                 : T.t("On — start a video in ZH Play to follow its colours");
+        if (scene != LedScenes.NONE && LedStrip.connected()) status = LedScenes.name(scene) + "  ·  " + status;
     }
 
     // ================================================================== movie colours
@@ -294,6 +339,7 @@ final class LedSync {
         b.getPixels(px, 0, w, 0, 0, w, hh);
         long now = System.currentTimeMillis();
         if (motionOn()) LedMotion.picture(px, w, hh, now);
+        if (scenesOn()) LedScenes.frame(px, w, hh, now);
         float[] res = frameColor(px, w, hh);
         if (res[3] >= 0) movieRgb = new int[]{(int) res[0], (int) res[1], (int) res[2]};
         movieLevel = res[4];
@@ -305,6 +351,7 @@ final class LedSync {
         lastScreen = now;
         if (motionOn()) LedMotion.picture(px, w, hh, now);
         if (!movieOn()) return;
+        if (scenesOn()) LedScenes.frame(px, w, hh, now);
         float[] res = frameColor(px, w, hh);
         if (res[3] >= 0) movieRgb = new int[]{(int) res[0], (int) res[1], (int) res[2]};
         movieLevel = res[4];

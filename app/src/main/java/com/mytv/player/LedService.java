@@ -40,7 +40,7 @@ public class LedService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 4902, new Intent(this, LedActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
         Notification n = note = b.setSmallIcon(android.R.drawable.star_on)
-                .setContentTitle("💡 " + T.t("LED strip sync is on"))
+                .setContentTitle(T.t("LED strip sync is on"))
                 .setContentText(T.t("Tap to change or switch it off"))
                 .setContentIntent(open)
                 .setOngoing(true)

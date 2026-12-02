@@ -1047,20 +1047,44 @@ public class PlayerActivity extends AppCompatActivity {
 
     // ---- "Skip intro" and "Next episode in …" (Netflix style)
     private Button chip;
-    private int chipMode = 0;          // 0 hidden, 1 skip intro, 2 next episode
+    private int chipMode = 0;          // 0 hidden, 1 skip intro, 2 next episode, 3 remember the intro?
     private boolean skipDone;
     private int nextShownFor = -1;
+    private String introKey;           // the series this episode belongs to ("" = a movie)
+    private boolean internalSeek;      // a jump made by ZH Play itself (skip intro…), not by the viewer
+    private long seekFrom = -1, lastUserSeekAt, learnFrom, learnTo, learnUntil;
+
+    /** The series of what's playing now ("" when it's not an episode). */
+    private String introKey() {
+        if (introKey == null) {
+            Store.Item it = current();
+            String name = it == null ? "" : (it.t != null && !it.t.isEmpty() ? it.t : it.u);
+            introKey = Intro.seriesKey(name, queue.size() > 1);
+            if (introKey.isEmpty() && it != null && it.t != null && !it.t.isEmpty()) introKey = Intro.seriesKey(it.u, queue.size() > 1);
+        }
+        return introKey;
+    }
 
     private void updateChip() {
         if (chip == null || mp == null) return;
         int mode = 0;
         long t = mp.getTime(), len = mp.getLength();
         if (!channelMode() && len > 10 * 60000 && mp.isPlaying() && !locked) {
-            if (!skipDone && t > 8000 && t < 180000 && Store.getInt("skip_s", 85) > 0) mode = 1;
+            long[] in = Intro.on() ? Intro.get(introKey()) : null;
+            if (!skipDone && in != null && t >= in[0] - 1000 && t < in[1] - 3000) {
+                if (Intro.auto()) {                         // skip by itself
+                    skipDone = true;
+                    internalSeek = true;
+                    seekTo(in[1]);
+                    internalSeek = false;
+                    osd(T.t("Intro skipped"));
+                } else mode = 1;
+            } else if (System.currentTimeMillis() < learnUntil) mode = 3;
             else if (index + 1 < queue.size() && len - t < 16000 && len - t > 0) mode = 2;
         }
-        if (mode == 2) chip.setText(UiKit.noEmoji("⏭  " + T.t("Next") + ": " + queue.get(index + 1).t + "  ·  " + Math.max(1, (len - t) / 1000) + " s  ·  OK"));
-        else if (mode == 1) chip.setText(UiKit.noEmoji("⏩  " + T.t("Skip intro") + "  ·  OK"));
+        if (mode == 2) chip.setText(UiKit.noEmoji(T.t("Next") + ": " + queue.get(index + 1).t + "  ·  " + Math.max(1, (len - t) / 1000) + " s  ·  OK"));
+        else if (mode == 1) chip.setText(UiKit.noEmoji(T.t("Skip intro") + "  ·  OK"));
+        else if (mode == 3) chip.setText(UiKit.noEmoji(T.t("Remember as this series' intro") + "  ·  OK"));
         if (mode != chipMode) {
             chipMode = mode;
             chip.setVisibility(mode == 0 ? View.GONE : View.VISIBLE);
@@ -1070,10 +1094,81 @@ public class PlayerActivity extends AppCompatActivity {
     private void chipAction() {
         if (chipMode == 1) {
             skipDone = true;
-            seekBy(Store.getInt("skip_s", 85) * 1000L);
+            long[] in = Intro.get(introKey());
+            internalSeek = true;
+            if (in != null) seekTo(in[1]);
+            internalSeek = false;
         } else if (chipMode == 2) next();
+        else if (chipMode == 3) {
+            Intro.set(introKey(), learnFrom, learnTo);
+            learnUntil = 0;
+            osd(T.t("Intro saved") + ": " + Net.fmtTime(learnFrom) + " – " + Net.fmtTime(learnTo) + "  ·  " + T.t("Skip intro will appear in every episode"));
+        }
         chipMode = 0;
         chip.setVisibility(View.GONE);
+    }
+
+    /**
+     * The viewer jumped forward early in an episode of a series with no intro saved yet (e.g. 0:40 → 2:05):
+     * offer to remember that jump as the intro of this series.
+     */
+    private void maybeLearnIntro(long from, long to) {
+        if (internalSeek || from < 0 || channelMode() || !Intro.on()) return;
+        String k = introKey();
+        if (k.isEmpty() || Intro.get(k) != null) return;
+        long d = to - from;
+        if (from > 6 * 60000 || d < 20000 || d > 240000) return;
+        learnFrom = Math.max(0, from - 1000);
+        learnTo = to;
+        learnUntil = System.currentTimeMillis() + 9000;
+    }
+
+    /** ⏩ Skip-intro settings for this series (TV menu). */
+    private void menuIntro() {
+        final String k = introKey();
+        long[] in = Intro.get(k);
+        final List<String> l = new ArrayList<>();
+        final List<Runnable> a = new ArrayList<>();
+        l.add(T.t("Skip intro") + ": " + T.t(Intro.on() ? "On" : "Off"));
+        a.add(() -> command("introon", Intro.on() ? "0" : "1", ""));
+        l.add(T.t("Skip automatically (no button)") + ": " + T.t(Intro.auto() ? "On" : "Off"));
+        a.add(() -> command("introauto", Intro.auto() ? "0" : "1", ""));
+        if (!k.isEmpty()) {
+            l.add(T.t("This series") + ": " + k + "  ·  " + (in == null ? T.t("no intro saved") : Net.fmtTime(in[0]) + " – " + Net.fmtTime(in[1])));
+            a.add(() -> { });
+            l.add(T.t("Intro starts here") + " (" + Net.fmtTime(mp.getTime()) + ")");
+            a.add(() -> command("introstart", "", ""));
+            l.add(T.t("Intro ends here") + " (" + Net.fmtTime(mp.getTime()) + ")");
+            a.add(() -> command("introend", "", ""));
+            if (in != null) {
+                l.add(T.t("Forget this series' intro"));
+                a.add(() -> command("introclear", "", ""));
+            }
+        } else {
+            l.add(T.t("This doesn't look like a series episode (no S01E02 / Episode 3 in the name) — no intro here"));
+            a.add(() -> { });
+        }
+        new UiDialog(this).setTitle(T.t("Skip intro"))
+                .setItems(l.toArray(new String[0]), (d, w) -> a.get(w).run()).show();
+    }
+
+    /** Go to an exact time (TV menu): type 1:23:45, 23:45 or 45 (minutes). */
+    private void menuGoTo() {
+        final android.widget.EditText e = new android.widget.EditText(this);
+        e.setHint("1:23:45  ·  23:45  ·  45 (min)");
+        e.setSingleLine(true);
+        e.setInputType(android.text.InputType.TYPE_CLASS_DATETIME | android.text.InputType.TYPE_DATETIME_VARIATION_TIME);
+        e.setTextSize(24);
+        e.setGravity(Gravity.CENTER);
+        new UiDialog(this).setTitle(T.t("Go to time") + "  (" + Net.fmtTime(mp.getTime()) + " / " + Net.fmtTime(mp.getLength()) + ")")
+                .setView(e)
+                .setPositiveButton(T.t("Go"), (d, w) -> {
+                    long ms = Intro.parseTime(e.getText().toString());
+                    if (ms < 0) osd(T.t("Type a time like 1:23:45 or 23:45"));
+                    else command("seek", String.valueOf(ms), "");
+                })
+                .setNegativeButton(T.t("Cancel"), null).show();
+        e.requestFocus();
     }
 
     private void onTick() {
@@ -1664,6 +1759,8 @@ public class PlayerActivity extends AppCompatActivity {
         if (queue.size() > 20) Store.addRecentChannel(queue.get(i).u);
         skipDone = false;
         nextShownFor = -1;
+        introKey = null;
+        learnUntil = 0;
         savePosition();
         index = i;
         Store.Item it = queue.get(i);
@@ -2654,8 +2751,14 @@ public class PlayerActivity extends AppCompatActivity {
         long len = mp.getLength();
         if (len > 0) t = Math.min(t, len - 1000);
         t = Math.max(0, t);
+        long nowMs = System.currentTimeMillis();
+        if (!internalSeek) {                              // the viewer's own jump (one run of taps = one jump)
+            if (nowMs - lastUserSeekAt > 2500) seekFrom = Math.max(0, mp.getTime());
+            lastUserSeekAt = nowMs;
+            maybeLearnIntro(seekFrom, t);
+        }
         seekTarget = t;
-        seekAt = System.currentTimeMillis();
+        seekAt = nowMs;
         mp.setTime(t);
         showOverlay();
     }
@@ -2796,6 +2899,13 @@ public class PlayerActivity extends AppCompatActivity {
         acts.add(new Runnable() { public void run() { menuSubDelay(); } });
         labels.add(T.t("Subtitle style (size, background, language encoding)"));
         acts.add(new Runnable() { public void run() { menuSubStyle(); } });
+        labels.add(T.t("Go to time…") + "  (" + Net.fmtTime(mp.getTime()) + ")");
+        acts.add(new Runnable() { public void run() { menuGoTo(); } });
+        long[] introNow = Intro.get(introKey());
+        labels.add(T.t("Skip intro") + ": " + (!Intro.on() ? T.t("Off") : introNow != null
+                ? Net.fmtTime(introNow[0]) + " – " + Net.fmtTime(introNow[1]) + (Intro.auto() ? "  ·  " + T.t("automatic") : "")
+                : T.t("not set for this series")));
+        acts.add(new Runnable() { public void run() { menuIntro(); } });
         labels.add(T.t("Sleep timer: ") + sleepLabel());
         acts.add(new Runnable() { public void run() { menuSleep(); } });
         labels.add(T.t("Decoder & buffer"));
@@ -3420,6 +3530,12 @@ public class PlayerActivity extends AppCompatActivity {
     public static String applySetting(String c, String v, String b) {
         try {
             switch (c) {
+                case "introon":
+                    Store.putBool("intro_on", "1".equals(v));
+                    return T.t("Skip intro") + ": " + T.t("1".equals(v) ? "On" : "Off");
+                case "introauto":
+                    Store.putBool("intro_auto", "1".equals(v));
+                    return T.t("Skip intro automatically") + ": " + T.t("1".equals(v) ? "On" : "Off");
                 case "vol": {
                     int x = Math.max(0, Math.min(200, Math.round(Float.parseFloat(v))));
                     Store.putInt("vol", x);
@@ -3633,6 +3749,37 @@ public class PlayerActivity extends AppCompatActivity {
                 break;
             case "jump":
                 seekBy(Long.parseLong(v));
+                break;
+            // ---- skip intro (per series) ----
+            case "introon":
+                Store.putBool("intro_on", "1".equals(v));
+                msg = T.t("Skip intro") + ": " + T.t(Intro.on() ? "On" : "Off");
+                if (!Intro.on() && chipMode == 1) {
+                    chipMode = 0;
+                    chip.setVisibility(View.GONE);
+                }
+                break;
+            case "introauto":
+                Store.putBool("intro_auto", "1".equals(v));
+                msg = T.t("Skip intro automatically") + ": " + T.t(Intro.auto() ? "On" : "Off");
+                break;
+            case "introstart":
+            case "introend": {
+                String k = introKey();
+                if (k.isEmpty()) {
+                    msg = T.t("This doesn't look like a series episode — no intro here");
+                    break;
+                }
+                if ("introstart".equals(c)) Intro.setStart(k, mp.getTime());
+                else Intro.setEnd(k, mp.getTime());
+                long[] in = Intro.get(k);
+                skipDone = "introend".equals(c) || skipDone;
+                msg = T.t("Intro for this series") + ": " + (in == null ? "—" : Net.fmtTime(in[0]) + " – " + Net.fmtTime(in[1]));
+                break;
+            }
+            case "introclear":
+                Intro.clear(introKey());
+                msg = T.t("Intro forgotten for this series");
                 break;
             case "mute":
                 muted = !muted;

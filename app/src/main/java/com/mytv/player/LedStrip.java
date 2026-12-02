@@ -203,7 +203,7 @@ final class LedStrip {
             say(T.t("Connecting to the LED strip…"));
             gatt = Build.VERSION.SDK_INT >= 23 ? d.connectGatt(app, false, CB.I, BluetoothDevice.TRANSPORT_LE) : d.connectGatt(app, false, CB.I);
         } catch (Throwable t) {
-            say("⚠ " + T.t("Can't connect") + ": " + t.getMessage());
+            say(T.t("Can't connect") + ": " + t.getMessage());
             later();
         }
     }
@@ -259,14 +259,14 @@ final class LedStrip {
             BluetoothGattService s = g.getService(SERVICE);
             BluetoothGattCharacteristic c = s == null ? null : s.getCharacteristic(WRITE);
             if (c == null) {
-                say("⚠ " + T.t("This doesn't look like a BanlanX controller (no FFE0/FFE1)"));
+                say(T.t("This doesn't look like a BanlanX controller (no FFE0/FFE1)"));
                 return;
             }
             c.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
             chr = c;
             ready = true;
             retry = 0;
-            say("✓ " + T.t("LED strip connected"));
+            say(T.t("LED strip connected"));
             write(power(true));
             main().postDelayed(() -> write(effect(EFFECT_SOLID)), 120);      // solid colour: we set the colours
         }
