@@ -115,12 +115,26 @@ final class LedSync {
 
     /** The movie's mood tints the glow (action, horror, romantic, happy, sad, mystery, calm). */
     static boolean moodOn() {
-        return Store.getBool("led_mood", true);
+        return moodPick() != MOOD_OFF;
+    }
+
+    static final int MOOD_OFF = -2;
+
+    /** The mood chosen in the LED strip screen: MOOD_OFF, LedMood.AUTO (ZH Play feels it) or a fixed mood for the movie. */
+    static int moodPick() {
+        int p = Store.getInt("led_mood_pick", -99);
+        if (p == -99) p = Store.getBool("led_mood", true) ? LedMood.AUTO : MOOD_OFF;   // from the older on / off switch
+        return p;
+    }
+
+    static void setMoodPick(int p) {
+        Store.putInt("led_mood_pick", p);
+        LedMood.pick(Math.max(LedMood.AUTO, p));
     }
 
     /** How strongly the mood tints the glow, 0..100. */
     static int moodStrength() {
-        return Store.getInt("led_mood_str", 40);
+        return Store.getInt("led_mood_str", 60);
     }
 
     /** The mood felt right now, in words ("" while still watching). */
@@ -300,6 +314,7 @@ final class LedSync {
         // 🎬 movie effects: lightning, explosion, strobe, police lights, fire, heartbeat, breathing
         int scene = LedScenes.NONE;
         boolean instant = false;
+        LedMood.pick(Math.max(LedMood.AUTO, moodPick()));
         if (moodOn() && movie) {                                 // the movie's mood under everything
             float[] md = LedMood.tint(target[0], target[1], target[2], level, moodStrength() / 100f, now);
             target = new int[]{Math.round(md[0]), Math.round(md[1]), Math.round(md[2])};

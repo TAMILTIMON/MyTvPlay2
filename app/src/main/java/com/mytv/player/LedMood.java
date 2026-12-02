@@ -18,7 +18,19 @@ final class LedMood {
     private LedMood() {
     }
 
-    static final int CALM = 0, ACTION = 1, HORROR = 2, ROMANTIC = 3, HAPPY = 4, SAD = 5, MYSTERY = 6;
+    static final int CALM = 0, ACTION = 1, HORROR = 2, ROMANTIC = 3, HAPPY = 4, SAD = 5, MYSTERY = 6, SCIFI = 7;
+    static final int AUTO = -1;
+
+    private static volatile int picked = AUTO;
+
+    /** The viewer chose the mood for this movie (AUTO = ZH Play feels it by itself). */
+    static void pick(int m) {
+        picked = m;
+    }
+
+    static int picked() {
+        return picked;
+    }
 
     private static float lum = -1, sat, warm, motion, cuts, loud, stings;
     private static long lastFrame, lastSound, frames;
@@ -74,12 +86,13 @@ final class LedMood {
         }
     }
 
+    /** The mood in use: the one the viewer chose, or the one ZH Play feels. */
     static int mood() {
-        return mood;
+        return picked != AUTO ? picked : mood;
     }
 
     static boolean known() {
-        return frames >= 30;
+        return picked != AUTO || frames >= 30;
     }
 
     static String name(int m) {
@@ -95,7 +108,9 @@ final class LedMood {
             case SAD:
                 return T.t("Sad / emotional");
             case MYSTERY:
-                return T.t("Mystery");
+                return T.t("Thriller / mystery");
+            case SCIFI:
+                return T.t("Sci-fi");
             default:
                 return T.t("Calm");
         }
@@ -109,7 +124,14 @@ final class LedMood {
         float[] c;
         float lv = level;
         double slow = Math.sin(now * Math.PI / 2500.0);                  // 5 s wave
+        int mood = mood();
         switch (mood) {
+            case SCIFI: {
+                float sh = (float) Math.max(0, Math.sin(now / 83.0) * Math.sin(now / 197.0 + 1));
+                c = new float[]{20 + 60 * sh, 200 + 40 * sh, 255};
+                lv = level * (0.9f + 0.1f * sh);
+                break;
+            }
             case ACTION:
                 c = boost(r, g, b);
                 lv = Math.min(1f, level * (1f + 0.2f * strength));

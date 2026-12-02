@@ -184,10 +184,8 @@ public class LedActivity extends Activity {
         t.setPadding(dp(12), 0, dp(10), 0);
         t.setMinWidth(dp(120));
         r.addView(t);
-        UiKit.PillSlider s = new UiKit.PillSlider(this, sliderIcon, min, max, false);
-        s.setValue(value);
-        s.setListener(l);
-        r.addView(s, new LinearLayout.LayoutParams(0, dp(46), 1));
+        Glide s = new Glide(this, min, max, value, l);
+        r.addView(s, new LinearLayout.LayoutParams(0, dp(48), 1));
         parent.addView(r, new LinearLayout.LayoutParams(-1, -2));
     }
 
@@ -738,40 +736,58 @@ public class LedActivity extends Activity {
 
     // ================================================================== movie mood
 
+    private static final Object[][] MOODS = {
+            {LedSync.MOOD_OFF, "power-off", "Off", "No mood colour — only the picture's own colours"},
+            {LedMood.AUTO, "sparkles", "Auto", "ZH Play feels the mood by itself (changes with the scenes)"},
+            {LedMood.ACTION, "zap", "Action", "Brighter, punchier colours"},
+            {LedMood.MYSTERY, "eye-off", "Thriller / mystery", "Purple-teal, slowly drifting"},
+            {LedMood.HORROR, "ghost", "Horror", "Dim, deep red, small shudders"},
+            {LedMood.ROMANTIC, "heart", "Romantic", "Soft pink-warm glow, gently breathing"},
+            {LedMood.HAPPY, "smile", "Comedy / happy", "Sunny and lively"},
+            {LedMood.SAD, "cloud-rain", "Sad / drama", "Dim, cool blue"},
+            {LedMood.SCIFI, "orbit", "Sci-fi", "Electric cyan-blue with a soft shimmer"},
+            {LedMood.CALM, "sun-dim", "Calm", "Warm and steady"}};
+
     private void drawMood() {
-        moodVal.setText(LedSync.moodOn() ? (LedSync.moodLabel().isEmpty() ? T.t("On") : LedSync.moodLabel()) : T.t("Off"));
+        int pick = LedSync.moodPick();
+        moodVal.setText(pick == LedSync.MOOD_OFF ? T.t("Off") : pick == LedMood.AUTO
+                ? T.t("Auto") + (LedSync.moodLabel().isEmpty() ? "" : " · " + LedSync.moodLabel()) : LedMood.name(pick));
         moodPanel.removeAllViews();
+        moodNow = null;
         TextView n = text(13, Ui.DIM, false);
-        n.setText(T.t("ZH Play feels the movie's mood over the last 20 seconds — fast cuts and movement, dark or bright, warm or cold colours, quiet or sudden sounds — and tints the glow to match:"));
-        n.setPadding(dp(2), dp(4), 0, dp(4));
+        n.setText(T.t("Choose the movie's mood before you watch — e.g. Thriller for a mystery thriller — and the lights keep that mood for the whole movie, on top of the picture's colours and the movie effects. Auto lets ZH Play feel it from the scenes."));
+        n.setPadding(dp(2), dp(4), 0, dp(6));
         moodPanel.addView(n);
-        LinearLayout m = row();
-        add(m, pill("smile", T.t("Movie mood") + ": " + T.t(LedSync.moodOn() ? "On" : "Off"), LedSync.moodOn(), v -> {
-            Store.putBool("led_mood", !LedSync.moodOn());
-            drawMood();
-        }));
-        moodPanel.addView(m);
-        String[][] moods = {{"Action", "brighter, punchier colours"}, {"Horror / tense", "dim, deep red, small shudders"},
-                {"Romantic", "soft pink-warm glow, gently breathing"}, {"Happy", "sunny and lively"},
-                {"Sad / emotional", "dim, cool blue"}, {"Mystery", "purple-teal, slowly drifting"}, {"Calm", "warm and steady"}};
-        StringBuilder sb = new StringBuilder();
-        for (String[] x : moods) sb.append("•  ").append(T.t(x[0])).append(" — ").append(T.t(x[1])).append('\n');
-        TextView list = text(13, Ui.TEXT, false);
-        list.setText(sb.toString().trim());
-        list.setPadding(dp(4), dp(8), 0, dp(4));
-        moodPanel.addView(list);
-        if (!LedSync.moodOn()) return;
+        for (final Object[] x : MOODS) {
+            final int id = (Integer) x[0];
+            boolean on = id == pick;
+            LinearLayout r = row();
+            TextView b = pill((String) x[1], T.t((String) x[2]), on, v -> {
+                LedSync.setMoodPick(id);
+                drawMood();
+                View again = moodPanel.findViewWithTag("mood" + id);
+                if (again != null) again.requestFocus();
+            });
+            b.setTag("mood" + id);
+            add(r, b);
+            TextView dsc = text(12, Ui.DIM, false);
+            dsc.setText(T.t((String) x[3]));
+            dsc.setPadding(dp(4), 0, 0, 0);
+            dsc.setMaxWidth(dp(260));
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.addView(dsc);
+            moodPanel.addView(r);
+        }
+        if (pick == LedSync.MOOD_OFF) return;
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(0, dp(6), 0, 0);
+        r.setPadding(0, dp(10), 0, 0);
         TextView t = text(14, Ui.TEXT, false);
         t.setText(T.t("Mood strength"));
         t.setPadding(dp(2), 0, dp(10), 0);
         r.addView(t);
-        UiKit.PillSlider s = new UiKit.PillSlider(this, "smile", 0, 100, false);
-        s.setValue(LedSync.moodStrength());
-        s.setListener((val, done) -> Store.putInt("led_mood_str", val));
-        r.addView(s, new LinearLayout.LayoutParams(0, dp(46), 1));
+        Glide s = new Glide(this, 0, 100, LedSync.moodStrength(), (val, done) -> Store.putInt("led_mood_str", val));
+        r.addView(s, new LinearLayout.LayoutParams(0, dp(48), 1));
         moodPanel.addView(r);
         moodNow = text(14, Ui.TEXT, true);
         moodNow.setPadding(dp(2), dp(8), 0, 0);
@@ -780,10 +796,14 @@ public class LedActivity extends Activity {
     }
 
     private void showMoodNow() {
-        if (moodNow == null) return;
+        if (moodNow == null || moodVal == null) return;
+        int pick = LedSync.moodPick();
+        if (pick == LedSync.MOOD_OFF) return;
         String m = LedSync.moodLabel();
-        moodNow.setText(T.t("Mood right now") + ": " + (m.isEmpty() ? T.t("watching… (needs about 20 seconds of video)") : m));
-        if (moodVal != null && LedSync.moodOn()) moodVal.setText(m.isEmpty() ? T.t("On") : m);
+        moodNow.setText(pick == LedMood.AUTO
+                ? T.t("Mood right now") + ": " + (m.isEmpty() ? T.t("watching… (needs about 20 seconds of video)") : m)
+                : T.t("Lights set for") + ": " + LedMood.name(pick) + " · " + T.t("for the whole movie"));
+        moodVal.setText(pick == LedMood.AUTO ? T.t("Auto") + (m.isEmpty() ? "" : " · " + m) : LedMood.name(pick));
     }
 
     private void toggleMotion() {
@@ -941,6 +961,126 @@ public class LedActivity extends Activity {
         LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));
         LedStrip.sendColor(r, g, b, l);
         LedSync.showing(r, g, b, l);
+    }
+
+    // ================================================================== left ↔ right slider
+
+    /**
+     * A horizontal slider: drag (or tap) left / right, or ◀ ▶ on the TV remote. The filled part changes
+     * colour with the value — green (low) → yellow → red (high) — and the number shows beside it.
+     */
+    static final class Glide extends View {
+        private final int min, max;
+        private int value;
+        private final UiKit.PillSlider.Listener l;
+        private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG),
+                knob = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG), txt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rr = new RectF();
+        private final float d;
+
+        Glide(Context c, int min, int max, int value, UiKit.PillSlider.Listener l) {
+            super(c);
+            this.min = min;
+            this.max = max;
+            this.value = Math.max(min, Math.min(max, value));
+            this.l = l;
+            d = c.getResources().getDisplayMetrics().density;
+            track.setColor(Ui.dark() ? 0x26FFFFFF : 0x1A1B1530);
+            knob.setColor(Color.WHITE);
+            knob.setShadowLayer(4 * d, 0, 1 * d, 0x55000000);
+            ring.setStyle(Paint.Style.STROKE);
+            ring.setStrokeWidth(3 * d);
+            txt.setColor(Ui.TEXT);
+            txt.setTextSize(14 * d);
+            txt.setFakeBoldText(true);
+            txt.setTextAlign(Paint.Align.RIGHT);
+            setLayerType(LAYER_TYPE_SOFTWARE, null);               // the knob's shadow
+            setFocusable(true);
+            setClickable(true);
+        }
+
+        private float f() {
+            return (value - min) / (float) Math.max(1, max - min);
+        }
+
+        private float left() {
+            return 14 * d;
+        }
+
+        private float right() {
+            return getWidth() - 58 * d;                             // room for "100%"
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float cy = getHeight() / 2f, th = 10 * d, x0 = left(), x1 = right();
+            float x = x0 + (x1 - x0) * f();
+            int col = UiKit.levelColor(f());
+            rr.set(x0, cy - th / 2, x1, cy + th / 2);
+            c.drawRoundRect(rr, th / 2, th / 2, track);
+            fill.setShader(new LinearGradient(x0, 0, Math.max(x0 + 1, x), 0, UiKit.levelColor(0), col, Shader.TileMode.CLAMP));
+            rr.set(x0, cy - th / 2, Math.max(x0 + th, x), cy + th / 2);
+            c.drawRoundRect(rr, th / 2, th / 2, fill);
+            float kr = (isFocused() ? 13 : 11) * d;
+            c.drawCircle(x, cy, kr, knob);
+            ring.setColor(isFocused() ? Ui.ACCENT : col);
+            c.drawCircle(x, cy, kr - 1.5f * d, ring);
+            txt.setColor(col);
+            c.drawText(value + "%", getWidth() - 4 * d, cy + 5 * d, txt);
+        }
+
+        private void setFromX(float ex, boolean done) {
+            float x0 = left(), x1 = right();
+            float fr = Math.max(0, Math.min(1, (ex - x0) / Math.max(1, x1 - x0)));
+            int nv = Math.round(min + fr * (max - min));
+            nv = Math.max(min, Math.min(max, Math.round(nv / 5f) * 5));
+            if (nv != value) {
+                value = nv;
+                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                invalidate();
+                if (l != null) l.onChange(value, false);
+            }
+            if (done && l != null) l.onChange(value, true);
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    setFromX(e.getX(), false);
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    setFromX(e.getX(), false);
+                    return true;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    setFromX(e.getX(), true);
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        @Override
+        public boolean onKeyDown(int code, android.view.KeyEvent e) {
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT || code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                int nv = Math.max(min, Math.min(max, value + (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT ? 5 : -5)));
+                if (nv != value) {
+                    value = nv;
+                    invalidate();
+                    if (l != null) l.onChange(value, true);
+                }
+                return true;
+            }
+            return super.onKeyDown(code, e);
+        }
+
+        @Override
+        protected void onFocusChanged(boolean f, int dir, android.graphics.Rect prev) {
+            super.onFocusChanged(f, dir, prev);
+            invalidate();
+        }
     }
 
     // ================================================================== the live picture
