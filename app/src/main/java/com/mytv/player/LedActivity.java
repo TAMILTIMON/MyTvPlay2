@@ -65,6 +65,7 @@ public class LedActivity extends Activity {
     private TextView camVal, camStatus;
     private ImageView camPreview, seenView;
     private TextView seenLabel, areaVal, styleVal;
+    private LinearLayout orderRow;
     private LinearLayout stylePanel;
     private LinearLayout areaPanel;
     private AreaView areaView;
@@ -409,6 +410,18 @@ public class LedActivity extends Activity {
             if (ensureConnected()) C.test(-1, 0, 0);
         }));
         controllerCard.addView(wrap(r1));
+        // the strip's colour order (pink showing green = red and green swapped)
+        TextView ol = text(13, Ui.DIM, true);
+        ol.setText(T.t("Colour order").toUpperCase(java.util.Locale.getDefault()));
+        ol.setPadding(dp(2), dp(16), 0, 0);
+        controllerCard.addView(ol);
+        TextView on = text(13, Ui.DIM, false);
+        on.setText(T.t("If the strip shows different colours than the TV (e.g. pink shows green), press Check colours and answer two questions."));
+        on.setPadding(dp(2), dp(4), 0, 0);
+        controllerCard.addView(on);
+        orderRow = row();
+        controllerCard.addView(wrap(orderRow));
+        drawOrder();
         addCard(body, controllerCard);
 
         scroll.addView(body);
@@ -525,6 +538,46 @@ public class LedActivity extends Activity {
             seenView.setImageBitmap(b);
         } catch (Throwable ignored) {
         }
+    }
+
+    // ================================================================== colour order
+
+    private void drawOrder() {
+        if (orderRow == null) return;
+        orderRow.removeAllViews();
+        add(orderRow, pill("palette", T.t("Check colours"), true, v -> checkColours()));
+        for (final String o : new String[]{"RGB", "GRB", "BRG", "RBG", "GBR", "BGR"})
+            add(orderRow, pill(null, o, o.equals(C.order()), v -> {
+                C.set("led_order", o);
+                drawOrder();
+                if (C.connected()) C.test(255, 40, 150);         // pink: should look pink now
+            }));
+    }
+
+    /** Lights red, then green (raw), asks what the strip shows, and works out the order. */
+    private void checkColours() {
+        if (!ensureConnected()) return;
+        C.set("led_order", "RGB");                              // raw for the test
+        main.postDelayed(() -> C.test(255, 0, 0), 250);
+        final String[] names = {T.t("Red"), T.t("Green"), T.t("Blue")};
+        final String letters = "RGB";
+        main.postDelayed(() -> new UiDialog(this).setTitle(T.t("Which colour is the strip now?"))
+                .setItems(names, (d, first) -> {
+                    C.test(0, 255, 0);
+                    main.postDelayed(() -> new UiDialog(this).setTitle(T.t("And now?"))
+                            .setItems(names, (d2, second) -> {
+                                if (second == first) {
+                                    UiKit.makeToast(this, T.t("The two answers must differ — try again"), Toast.LENGTH_LONG).show();
+                                    return;
+                                }
+                                int third = 3 - first - second;
+                                String order = "" + letters.charAt(first) + letters.charAt(second) + letters.charAt(third);
+                                C.set("led_order", order);
+                                drawOrder();
+                                main.postDelayed(() -> C.test(255, 40, 150), 250);
+                                UiKit.makeToast(this, T.t("Colour order") + ": " + order + " — " + T.t("the strip should now be pink"), Toast.LENGTH_LONG).show();
+                            }).show(), 400);
+                }).show(), 600);
     }
 
     // ================================================================== sync style

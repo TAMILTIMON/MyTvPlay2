@@ -67,6 +67,9 @@ abstract class LedCtl {
 
     abstract String lastMode();
 
+    /** The strip's colour order ("RGB", "GRB" …). */
+    abstract String order();
+
     /** Pure (exact colours, fastest) or cinematic (+ effects, mood, moving light). */
     abstract boolean cinematic();
 
@@ -231,6 +234,10 @@ abstract class LedCtl {
 
         boolean cinematic() {
             return LedSync.cinematic();
+        }
+
+        String order() {
+            return LedStrip.order();
         }
 
         String areaMode() {
@@ -553,6 +560,10 @@ abstract class LedCtl {
             return "cinema".equals(L.optString("style", "pure"));
         }
 
+        String order() {
+            return L.optString("order", "RGB");
+        }
+
         String areaMode() {
             return L.optString("area", LedSync.AUTO_AREA);
         }
@@ -667,6 +678,7 @@ abstract class LedCtl {
             JSON_KEYS.put("led_screen", "screenWanted");
             JSON_KEYS.put("led_area", "area");
             JSON_KEYS.put("led_style", "style");
+            JSON_KEYS.put("led_order", "order");
             JSON_KEYS.put("led_area_custom", "areaCustom");
         }
     }

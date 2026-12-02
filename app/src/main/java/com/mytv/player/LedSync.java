@@ -279,7 +279,9 @@ final class LedSync {
         View pv = video.get();
         playerShown = pv != null && pv.isShown() && pv.getWindowVisibility() == View.VISIBLE;
         // some TVs (Mi TV…) draw the video on a hidden layer: ZH Play then reads only black → use the camera / screen
-        playerUsable = playerShown && now - lastPlayerGood < 2500;
+        // ZH Play's own picture is used (like the first version); only if it stays pure black for 4 s while
+        // screen follow / the camera can see something, those take over
+        playerUsable = playerShown && (now - lastPlayerGood < 4000 || !(LedCapture.active() || LedCamera.active()));
         boolean camera = !playerUsable && LedCamera.active() && movieRgb != null
                 && !(LedCapture.active() && now - lastScreenGood < 2000);
         boolean screen = !playerUsable && (LedCapture.active() || camera) && movieRgb != null;   // protected video (black): keep the last colour
@@ -413,17 +415,16 @@ final class LedSync {
         int w = b.getWidth(), hh = b.getHeight();
         int[] px = new int[w * hh];
         b.getPixels(px, 0, w, 0, 0, w, hh);
-        if (!hasPicture(px)) return;                            // all black: this TV hides the video from apps
         long now = System.currentTimeMillis();
-        lastPlayerGood = now;
-        use(px, w, hh, now, true);
+        if (hasPicture(px)) lastPlayerGood = now;               // (a hidden video layer gives only pure black)
+        use(px, w, hh, now, true);                              // as in the first version: every frame counts
     }
 
     /** Anything visible at all (a copy of a hidden video layer comes back completely black). Pure Java. */
     static boolean hasPicture(int[] px) {
         int lit = 0;
-        for (int p : px) if (((p >> 16) & 255) > 14 || ((p >> 8) & 255) > 14 || (p & 255) > 14) lit++;
-        return lit > px.length * 3 / 100;
+        for (int p : px) if (((p >> 16) & 255) > 10 || ((p >> 8) & 255) > 10 || (p & 255) > 10) lit++;
+        return lit > px.length / 200;                           // even a dark scene has a few lit points
     }
 
     /** Black bars cut off first, then colour, movie effects, mood and movement from the real picture. */
@@ -719,6 +720,7 @@ final class LedSync {
         try {
             o.put("area", areaMode());
             o.put("style", cinematic() ? "cinema" : "pure");
+            o.put("order", LedStrip.order());
             o.put("areaCustom", areaCustom());
             float[] sa = seenAreaPct();
             if (sa != null) o.put("seenArea", sa[0] + "," + sa[1] + "," + sa[2] + "," + sa[3]);
@@ -838,7 +840,7 @@ final class LedSync {
                 if (eq <= 0) return T.t("Unknown LED setting");
                 String k = v.substring(0, eq), val = v.substring(eq + 1);
                 if (!k.startsWith("led_") || k.equals("led_addr") || k.equals("led_name")) return T.t("Unknown LED setting");
-                if (k.equals("led_area") || k.equals("led_area_custom") || k.equals("led_style")) {     // text settings
+                if (k.equals("led_area") || k.equals("led_area_custom") || k.equals("led_style") || k.equals("led_order")) {     // text settings
                     Store.putStr(k, val);
                     return "";
                 }

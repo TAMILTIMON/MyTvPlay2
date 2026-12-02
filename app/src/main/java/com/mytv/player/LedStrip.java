@@ -56,7 +56,27 @@ final class LedStrip {
     }
 
     static byte[] color(int r, int g, int b, int level) {
-        return frame(0x69, clamp(r), clamp(g), clamp(b), clamp(level));
+        int[] o = ordered(r, g, b, order());
+        return frame(0x69, clamp(o[0]), clamp(o[1]), clamp(o[2]), clamp(level));
+    }
+
+    /**
+     * The strip's colour order: which colour each of the controller's three channels really lights.
+     * "RGB" normally; many WS2812 strips are "GRB" (then pink would show green). Set in LED strip → Controller.
+     */
+    static String order() {
+        String o = Store.getStr("led_order", "RGB");
+        return o.length() == 3 && o.indexOf('R') >= 0 && o.indexOf('G') >= 0 && o.indexOf('B') >= 0 ? o : "RGB";
+    }
+
+    /** The bytes to send so the strip shows (r, g, b) with this colour order. Pure Java. */
+    static int[] ordered(int r, int g, int b, String order) {
+        int[] out = new int[3];
+        for (int j = 0; j < 3; j++) {
+            char c = order.charAt(j);
+            out[j] = c == 'R' ? r : c == 'G' ? g : b;
+        }
+        return out;
     }
 
     private static byte[] frame(int cmd, int... data) {
