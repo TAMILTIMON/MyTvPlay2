@@ -38,7 +38,7 @@ import java.util.List;
  * (find / test). Works with a TV remote (every part can be focused) and with touch.
  */
 public class LedActivity extends Activity {
-    private static final int REQ_BT = 4911, REQ_MIC = 4912, REQ_CAP = 4913, REQ_CAP_MIC = 4914;
+    private static final int REQ_BT = 4911, REQ_MIC = 4912, REQ_CAP = 4913, REQ_CAP_MIC = 4914, REQ_CAM = 4915;
 
     static void open(Context c) {
         Intent i = new Intent(c, LedActivity.class);
@@ -50,7 +50,9 @@ public class LedActivity extends Activity {
     private ScrollView scroll;
     private TextView nameLine, addrLine, statusLine, connLine, deviceLine, modeInfo;
     private TextView screenVal, labVal, motionVal, scenesVal, moodVal, moodNow;
-    private LinearLayout scenesPanel, moodPanel;
+    private LinearLayout scenesPanel, moodPanel, camPanel;
+    private TextView camVal, camStatus;
+    private ImageView camPreview;
     private ImageView powerBtn;
     private FrameLayout powerHolder;
     private GlowView glow;
@@ -282,6 +284,16 @@ public class LedActivity extends Activity {
         moodPanel.setPadding(dp(10), 0, dp(6), dp(8));
         moodPanel.setVisibility(View.GONE);
         list.addView(moodPanel);
+        camVal = listRow(list, "camera", 0xFF0EA5E9, T.t("Camera (optional)"), v -> {
+            boolean show = camPanel.getVisibility() != View.VISIBLE;
+            camPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) drawCamera();
+        });
+        camPanel = new LinearLayout(this);
+        camPanel.setOrientation(LinearLayout.VERTICAL);
+        camPanel.setPadding(dp(10), 0, dp(6), dp(8));
+        camPanel.setVisibility(View.GONE);
+        list.addView(camPanel);
         sliderRow(list, "sun", 0xFFF59E0B, T.t("Brightness"), "sun", 5, 100, LedSync.brightness(),
                 (val, done) -> Store.putInt("led_bright", val));
         sliderRow(list, "sliders-horizontal", 0xFF3B82F6, T.t("Smoothness"), "sliders-horizontal", 0, 100, LedSync.smoothness(),
@@ -373,7 +385,10 @@ public class LedActivity extends Activity {
         LedStrip.onStatus(null);
         LedStrip.stopScan(this);
         LedSync.hold(0);                                       // effects tried here: back to colours
-        if (LedSync.OFF.equals(LedSync.mode())) LedStrip.disconnect();   // only kept for testing while here
+        if (LedSync.OFF.equals(LedSync.mode())) {
+            LedStrip.disconnect();                             // only kept for testing while here
+            LedCamera.stop();
+        }
     }
 
     private void goController() {
@@ -395,6 +410,7 @@ public class LedActivity extends Activity {
         motionVal.setText(T.t(LedSync.motionOn() ? "On" : "Off"));
         drawScenes();
         drawMood();
+        camVal.setText(LedCamera.active() ? T.t("On") : LedCamera.wanted() ? T.t("Waiting") : T.t("Off"));
         refresh();
     }
 
@@ -410,6 +426,7 @@ public class LedActivity extends Activity {
         String st = LedSync.OFF.equals(LedSync.mode()) ? T.t("Off — press ⏻ to switch the lights on") : LedSync.status();
         statusLine.setText(st);
         showMoodNow();
+        showCamera();
         if (LedCapture.active() != screenShown) drawScreen();
         else if (screenVal.getText().length() == 0) drawScreen();
     }
@@ -806,6 +823,109 @@ public class LedActivity extends Activity {
         moodVal.setText(pick == LedMood.AUTO ? T.t("Auto") + (m.isEmpty() ? "" : " · " + m) : LedMood.name(pick));
     }
 
+    // ================================================================== camera (optional)
+
+    private void drawCamera() {
+        camPanel.removeAllViews();
+        camStatus = null;
+        camPreview = null;
+        TextView n = text(13, Ui.DIM, false);
+        n.setText(T.t("Not needed for videos in ZH Play — ZH Play sees those itself. A camera pointed at the TV lets the lights follow what ZH Play can't see: Netflix, Prime, Hotstar, a set-top box or HDMI input. Point it so the TV fills most of its view."));
+        n.setPadding(dp(2), dp(4), 0, dp(6));
+        camPanel.addView(n);
+        List<LedCamera.Found> all = LedCamera.scan(this);
+        boolean android = false;
+        for (LedCamera.Found f : all) if (f.id != null) android = true;
+        TextView found = text(14, Ui.TEXT, false);
+        StringBuilder sb = new StringBuilder();
+        if (all.isEmpty()) sb.append(T.t("No camera found. Plug a USB webcam into the TV, then press Check again."));
+        for (LedCamera.Found f : all) {
+            sb.append("•  ").append(f.name).append("  —  ");
+            if (f.id != null) sb.append(T.t("ready to use"));
+            else sb.append(f.usbAllowed ? T.t("USB access allowed · needs the USB camera driver (coming)") : T.t("needs USB access"));
+            sb.append('\n');
+        }
+        found.setText(sb.toString().trim());
+        found.setPadding(dp(4), dp(2), 0, dp(4));
+        camPanel.addView(found);
+        LinearLayout r = row();
+        add(r, pill("refresh-cw", T.t("Check again"), false, v -> drawCamera()));
+        if (!LedCamera.cameraAllowed(this))
+            add(r, pill("lock", T.t("Allow camera"), true, v -> {
+                if (Build.VERSION.SDK_INT >= 23) requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAM);
+            }));
+        for (final LedCamera.Found f : all)
+            if (f.usb != null && !f.usbAllowed)
+                add(r, pill("usb", T.t("Allow USB access"), true, v -> LedCamera.askUsb(this, f.usb, () -> main.post(this::drawCamera))));
+        camPanel.addView(wrap(r));
+        if (android) {
+            LinearLayout cr = row();
+            String cur = LedCamera.chosenId(this);
+            for (final LedCamera.Found f : all)
+                if (f.id != null)
+                    add(cr, pill("camera", f.name, f.id.equals(cur), v -> {
+                        Store.putStr("led_camera_id", f.id);
+                        LedCamera.stop();
+                        if (LedCamera.wanted()) LedCamera.start(getApplicationContext());
+                        drawCamera();
+                    }));
+            camPanel.addView(wrap(cr));
+            LinearLayout ur = row();
+            boolean on = LedCamera.wanted();
+            add(ur, pill("monitor", T.t("Use the camera for the lights") + ": " + T.t(on ? "On" : "Off"), on, v -> {
+                if (!LedCamera.cameraAllowed(this)) {
+                    if (Build.VERSION.SDK_INT >= 23) requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAM);
+                    return;
+                }
+                boolean now = !LedCamera.wanted();
+                Store.putBool("led_camera", now);
+                if (now) LedCamera.start(getApplicationContext());
+                else LedCamera.stop();
+                LedSync.settingsChanged(this);
+                drawCamera();
+            }));
+            camPanel.addView(wrap(ur));
+            // aiming preview + how much of the middle is the TV
+            camPreview = new ImageView(this);
+            camPreview.setScaleType(ImageView.ScaleType.FIT_XY);
+            camPreview.setBackground(Ui.card(this, 0xFF000000, Ui.STROKE, 10));
+            LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(dp(192), dp(108));
+            pl.setMargins(0, dp(10), 0, 0);
+            camPanel.addView(camPreview, pl);
+            LinearLayout ar = new LinearLayout(this);
+            ar.setGravity(Gravity.CENTER_VERTICAL);
+            ar.setPadding(0, dp(6), 0, 0);
+            TextView at = text(14, Ui.TEXT, false);
+            at.setText(T.t("Picture area used"));
+            at.setPadding(dp(2), 0, dp(10), 0);
+            ar.addView(at);
+            ar.addView(new Glide(this, 50, 100, LedCamera.cropPercent(), (val, done) -> Store.putInt("led_camera_crop", val)),
+                    new LinearLayout.LayoutParams(0, dp(48), 1));
+            camPanel.addView(ar);
+        }
+        camStatus = text(13, Ui.DIM, false);
+        camStatus.setPadding(dp(2), dp(8), 0, 0);
+        camPanel.addView(camStatus);
+        showCamera();
+    }
+
+    private void showCamera() {
+        if (camVal != null)
+            camVal.setText(LedCamera.active() ? T.t("On") : LedCamera.wanted() ? T.t("Waiting") : T.t("Off"));
+        if (camStatus == null || camPanel.getVisibility() != View.VISIBLE) return;
+        camStatus.setText(LedCamera.active() ? T.t("Camera on — the lights follow what it sees")
+                : !LedCamera.error().isEmpty() ? LedCamera.error()
+                : LedCamera.wanted() ? T.t("Starting the camera…") : T.t("Camera not in use"));
+        int[] f = LedCamera.lastFrame();
+        if (camPreview != null && f != null && LedCamera.active()) {
+            try {
+                camPreview.setImageBitmap(android.graphics.Bitmap.createBitmap(f, LedCamera.lastW(), LedCamera.lastH(),
+                        android.graphics.Bitmap.Config.ARGB_8888));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private void toggleMotion() {
         if (!LedSync.motionOn()) {
             if (LedSync.fxRight() <= 0 && LedSync.fxLeft() <= 0) {
@@ -881,6 +1001,10 @@ public class LedActivity extends Activity {
         super.onRequestPermissionsResult(code, perms, res);
         if (code == REQ_CAP_MIC) {                              // no microphone permission: picture only
             launchCapture();
+            return;
+        }
+        if (code == REQ_CAM) {
+            if (camPanel != null && camPanel.getVisibility() == View.VISIBLE) drawCamera();
             return;
         }
         boolean ok = res.length > 0;

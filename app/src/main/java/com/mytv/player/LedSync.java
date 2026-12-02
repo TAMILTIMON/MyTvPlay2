@@ -187,6 +187,8 @@ final class LedSync {
         if (running) {
             if (soundOn()) LedSound.ensureOpen();
             else LedSound.close();
+            if (LedCamera.wanted()) LedCamera.start(c.getApplicationContext());
+            else LedCamera.stop();
         }
     }
 
@@ -217,6 +219,7 @@ final class LedSync {
         thread.start();
         h = new Handler(thread.getLooper());
         if (soundOn()) LedSound.open();
+        if (LedCamera.wanted()) LedCamera.start(c);              // optional camera looking at the TV
         h.post(tick);
     }
 
@@ -229,6 +232,7 @@ final class LedSync {
         LedSound.close();
         LedMotion.reset();
         LedScenes.reset();
+        LedCamera.stop();
         fxUntil = 0;
         LedStrip.disconnect();
     }
@@ -261,7 +265,8 @@ final class LedSync {
         long now = System.currentTimeMillis();
         View pv = video.get();
         playerShown = pv != null && pv.isShown();
-        boolean screen = !playerShown && LedCapture.active() && movieRgb != null;   // protected video (black): keep the last colour
+        boolean camera = !playerShown && LedCamera.active() && movieRgb != null;
+        boolean screen = !playerShown && (LedCapture.active() || camera) && movieRgb != null;   // protected video (black): keep the last colour
         boolean movie = movieOn() && (playerShown || screen);
         if (playerShown && (movieOn() || motionOn()) && now - lastSample > 120) {
             lastSample = now;
@@ -349,7 +354,7 @@ final class LedSync {
             lastSent = now;
         }
         status = !LedStrip.connected() ? T.t("Waiting for the LED strip…")
-                : movie ? (screen ? T.t("Following the screen") : T.t("Following the movie"))
+                : movie ? (camera ? T.t("Following the camera") : screen ? T.t("Following the screen") : T.t("Following the movie"))
                         + (soundOn() ? " + " + T.t("sound") : "") + (motionOn() ? " + " + T.t("moving light") : "")
                 : soundOn() ? (LedSound.hearing() ? T.t("Following the sound") : T.t("This TV doesn't share its sound"))
                 : COLOR.equals(mode()) ? T.t("Solid colour")
@@ -395,7 +400,17 @@ final class LedSync {
     }
 
     /** 📺 A frame of the whole screen (screen follow) — used whenever ZH Play's own player isn't showing. */
+    /** A frame from the camera looking at the TV — used whenever ZH Play's own player isn't showing. */
+    static void cameraFrame(int[] px, int w, int hh, long now) {
+        outside(px, w, hh, now);
+    }
+
     static void screenFrame(int[] px, int w, int hh, long now) {
+        if (LedCamera.active()) return;                         // the camera sees the real screen: it wins
+        outside(px, w, hh, now);
+    }
+
+    private static void outside(int[] px, int w, int hh, long now) {
         if (!running || playerShown) return;
         lastScreen = now;
         if (motionOn()) LedMotion.picture(px, w, hh, now);

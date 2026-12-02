@@ -46,7 +46,7 @@ public class LedService extends Service {
                 .setOngoing(true)
                 .build();
         try {
-            if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, types(false));
             else startForeground(ID, n);
         } catch (Throwable t) {
             stopSelf();                                    // e.g. Bluetooth permission not given yet
@@ -63,8 +63,7 @@ public class LedService extends Service {
         Intent data = intent == null ? null : intent.getParcelableExtra(EXTRA_DATA);
         if (data != null) {
             try {                                          // Android 10+: in front as a screen-capture service first
-                if (Build.VERSION.SDK_INT >= 29)
-                    startForeground(ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                if (Build.VERSION.SDK_INT >= 29) startForeground(ID, note, types(true));
                 LedCapture.start(this, intent.getIntExtra(EXTRA_CODE, 0), data);
             } catch (Throwable ignored) {
                 // not allowed on this TV: colours keep following ZH Play's player
@@ -73,10 +72,20 @@ public class LedService extends Service {
         return START_STICKY;
     }
 
+    /** What the service does in the background: Bluetooth, + screen capture, + the camera (when used). */
+    private int types(boolean capture) {
+        int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+        if (capture || LedCapture.active()) t |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+        if (Build.VERSION.SDK_INT >= 30 && LedCamera.wanted() && LedCamera.cameraAllowed(this))
+            t |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+        return t;
+    }
+
     @Override
     public void onDestroy() {
         super.onDestroy();
         LedCapture.stop();
+        LedCamera.stop();
         LedSync.stop();
     }
 
