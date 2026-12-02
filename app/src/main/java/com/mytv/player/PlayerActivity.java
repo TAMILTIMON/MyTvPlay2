@@ -1237,9 +1237,7 @@ public class PlayerActivity extends AppCompatActivity {
         ArrayList<String> o = new ArrayList<>();
         o.add("--network-caching=" + Store.getInt("cache", 2000));
         o.add("--http-reconnect");
-        // software decoding: "Best picture" decodes every detail (sharp 1080p, needs a stronger TV);
-        // otherwise VLC for Android's default shortcut keeps software-decoded HD smooth on slower TVs
-        o.add("--avcodec-skiploopfilter=" + (Store.getBool("sw_best", false) ? 0 : 1));
+        o.add("--avcodec-skiploopfilter=1");      // VLC for Android's default: keeps software-decoded HD smooth
         o.add("--audio-time-stretch");
         List<String> af = new ArrayList<>();
         int dl = dialogLevel();
@@ -1839,7 +1837,7 @@ public class PlayerActivity extends AppCompatActivity {
             return;
         }
         if (startMs > 0) m.addOption(String.format(Locale.US, ":start-time=%.2f", startMs / 1000.0));
-        applyDecoder(m);
+        if (Store.getInt("hw", 0) == 1) m.setHWDecoderEnabled(false, false);
         if (it.u.contains("127.0.0.1:" + RemoteService.PORT + "/torrent/")) m.addOption(":network-caching=8000");
         // brighter than normal is done on the GPU (applyBoost) — the video chip keeps decoding,
         // so 1080p / HEVC stays smooth (VLC's software filter used to switch decoding to the CPU)
@@ -3246,62 +3244,15 @@ public class PlayerActivity extends AppCompatActivity {
         });
     }
 
-    /**
-     * Decoder modes:
-     *   0 Hardware — full acceleration: the video chip draws straight onto its own hidden layer. Fastest, but
-     *     apps (the LED strip, zoom / stretch) can't see or reshape the picture on many TVs.
-     *   2 Hardware + LED — the video chip decodes, ZH Play draws the picture: LED strip colours, fill /
-     *     stretch / zoom all work, still hardware-fast (VLC for Android's "decoding acceleration").
-     *   1 Software — the processor decodes (most formats, slowest).
-     * With LED movie colours on, Hardware becomes Hardware + LED by itself.
-     */
-    private void applyDecoder(Media m) {
-        int hw = decoderMode();
-        if (hw == 1) {
-            m.setHWDecoderEnabled(false, false);
-        } else if (hw == 2) {
-            m.setHWDecoderEnabled(true, false);
-            m.addOption(":no-mediacodec-dr");                    // decoded frames come back to ZH Play to draw
-            m.addOption(":no-omxil-dr");
-        }
-    }
-
-    /** The decoder actually used: Hardware turns into Hardware + LED when the LED strip follows the movie. */
-    static int decoderMode() {
-        int hw = Store.getInt("hw", 0);
-        if (hw == 0 && LedSync.movieOn() && !LedSync.address().isEmpty()) return 2;
-        return hw;
-    }
-
-    static String decoderName(int hw) {
-        return hw == 1 ? T.t("Software (slower, most compatible)")
-                : hw == 2 ? T.t("Hardware + LED / zoom (recommended)") : T.t("Hardware (fastest)");
-    }
-
     private void menuEngine() {
-        String[] items = {T.t("Decoder: ") + decoderName(decoderMode()),
-                T.t("Network buffer: ") + Store.getInt("cache", 2000) / 1000f + " s",
-                T.t("Software picture: ") + (Store.getBool("sw_best", false) ? T.t("Best (sharp 1080p)") : T.t("Smooth (for slower TVs)"))};
+        String[] items = {T.t("Decoder: ") + (Store.getInt("hw", 0) == 1 ? T.t("Software (slower, most compatible)") : T.t("Hardware (auto)")),
+                T.t("Network buffer: ") + Store.getInt("cache", 2000) / 1000f + " s"};
         new UiDialog(this).setTitle(T.t("Decoder & buffer"))
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         if (w == 0) {
-                            final int[] modes = {2, 0, 1};
-                            String[] n = new String[3];
-                            int sel = -1;
-                            for (int i = 0; i < 3; i++) {
-                                n[i] = decoderName(modes[i]) + (modes[i] == 2 ? "  —  " + T.t("LED strip & fill / stretch work")
-                                        : modes[i] == 0 ? "  —  " + T.t("LED strip / stretch may not see the picture") : "");
-                                if (modes[i] == Store.getInt("hw", 0)) sel = i;
-                            }
-                            choose(T.t("Decoder"), n, sel, new IntCb() {
-                                public void on(int i) {
-                                    command("hw", String.valueOf(modes[i]), "");
-                                }
-                            });
-                        } else if (w == 2) {
-                            command("swbest", Store.getBool("sw_best", false) ? "0" : "1", "");
+                            command("hw", Store.getInt("hw", 0) == 1 ? "0" : "1", "");
                         } else {
                             String[] n = new String[CACHES.length];
                             int sel = -1;
@@ -3653,14 +3604,9 @@ public class PlayerActivity extends AppCompatActivity {
                 case "subenc":
                     Store.putStr("subenc", v);
                     return "Subtitle encoding: " + (v.isEmpty() ? "automatic" : v);
-                case "hw": {
-                    int mode = "1".equals(v) ? 1 : "2".equals(v) ? 2 : 0;
-                    Store.putInt("hw", mode);
-                    return T.t("Decoder: ") + decoderName(decoderMode());
-                }
-                case "swbest":
-                    Store.putBool("sw_best", "1".equals(v));
-                    return T.t("Software picture: ") + (Store.getBool("sw_best", false) ? T.t("Best (sharp 1080p)") : T.t("Smooth (for slower TVs)"));
+                case "hw":
+                    Store.putInt("hw", "1".equals(v) ? 1 : 0);
+                    return T.t("Decoder: ") + ("1".equals(v) ? "software" : "hardware");
                 case "cache":
                     Store.putInt("cache", Math.max(300, Math.min(60000, Integer.parseInt(v))));
                     return "Network buffer " + Store.getInt("cache", 2000) / 1000f + " s";
@@ -3734,9 +3680,6 @@ public class PlayerActivity extends AppCompatActivity {
                 break;
             case "hw":
                 reloadCurrent();
-                break;
-            case "swbest":
-                restartEngine();
                 break;
             case "adelay":
                 mp.setAudioDelay(Store.getInt("adelay", 0) * 1000L);

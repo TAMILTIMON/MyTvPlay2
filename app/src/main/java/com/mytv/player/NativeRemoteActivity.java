@@ -1985,10 +1985,7 @@ public class NativeRemoteActivity extends AppCompatActivity {
         LinearLayout pb = card(p, T.t("Playback speed"));
         rateBtn = full(pb, btn("", false, v -> pickRate()));
         sleepBtn = full(pb, btn("", false, v -> pickSleep()));
-        hwBtn = full(pb, btn("", false, v -> {                    // Hardware + LED → Hardware → Software → …
-            int cur = S.optInt("hw");
-            cmd("hw", String.valueOf(cur == 2 ? 0 : cur == 0 ? 1 : 2));
-        }));
+        hwBtn = full(pb, btn("", false, v -> cmd("hw", S.optInt("hw") == 1 ? "0" : "1")));
         cacheBtn = full(pb, btn("", false, v -> pickCache()));
         nightBtn = full(pb, btn("🗣", true, v -> {
             String[] n = {PlayerActivity.dialogName(0), PlayerActivity.dialogName(1), PlayerActivity.dialogName(2), PlayerActivity.dialogName(3)};
@@ -2674,7 +2671,7 @@ public class NativeRemoteActivity extends AppCompatActivity {
         }
         setIf(rateBtn, "⏩  " + T.t("Playback speed: ") + S.optDouble("rate", 1) + "x");
         setIf(sleepBtn, "💤  " + T.t("Sleep timer: ") + S.optString("sleep", T.t("Off")));
-        setIf(hwBtn, "⚙  " + T.t("Decoder: ") + (S.optInt("hw") == 1 ? T.t("Software") : S.optInt("hw") == 2 ? T.t("Hardware + LED / zoom") : T.t("Hardware (fastest)")));
+        setIf(hwBtn, "⚙  " + T.t("Decoder: ") + (S.optInt("hw") == 1 ? T.t("Software") : T.t("Hardware (auto)")));
         setIf(cacheBtn, "🌐  " + T.t("Network buffer: ") + (S.optInt("cache", 2000) / 1000f) + " s");
         setIf(nightBtn, "🗣  " + T.t("Clear dialogue (quiet voices, loud music)") + ": " + PlayerActivity.dialogName(S.optInt("dialog")));
         setIf(levelBtn, "📊  " + T.t("Volume levelling") + ": " + T.t(S.optBoolean("level") ? "On" : "Off"));
