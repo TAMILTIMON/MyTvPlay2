@@ -604,6 +604,21 @@ final class LedSync {
             o.put("screen", LedCapture.active());
             o.put("color", soundColor());
             o.put("status", OFF.equals(mode()) ? T.t("Off") : status());
+            o.put("addr", address());
+            o.put("fxR", fxRight());
+            o.put("fxL", fxLeft());
+            o.put("fxMs", fxMs());
+            o.put("fxTry", Store.getInt("led_fx_try", 1));
+            o.put("shown", shown());
+            o.put("dir", runningDir());
+            o.put("screenWanted", LedCapture.wanted());
+            o.put("cameraErr", LedCamera.error());
+            org.json.JSONObject sc = new org.json.JSONObject();
+            String[][] keys = {{"lightning", "1"}, {"fire", "1"}, {"police", "1"}, {"heart", "1"}, {"breath", "0"}, {"strobe", "0"},
+                    {"horror", "1"}, {"gunfire", "0"}, {"underwater", "1"}, {"sunset", "1"}, {"night", "1"}, {"snow", "1"},
+                    {"space", "1"}, {"rain", "0"}, {"neon", "1"}, {"credits", "1"}};
+            for (String[] k : keys) sc.put(k[0], sceneOn(k[0], "1".equals(k[1])));
+            o.put("sc", sc);
         } catch (Exception ignored) {
         }
         return o;
@@ -681,6 +696,46 @@ final class LedSync {
             case "ledcolor":
                 Store.putInt("led_color", num | 0xFF000000);
                 return T.t("Colour set");
+            case "ledset": {                                   // any LED setting: key=value
+                int eq = v == null ? -1 : v.indexOf('=');
+                if (eq <= 0) return T.t("Unknown LED setting");
+                String k = v.substring(0, eq), val = v.substring(eq + 1);
+                if (!k.startsWith("led_") || k.equals("led_addr") || k.equals("led_name")) return T.t("Unknown LED setting");
+                boolean isBool = k.startsWith("led_sc_") || k.equals("led_scenes") || k.equals("led_motion")
+                        || k.equals("led_screen") || k.equals("led_camera");
+                if (isBool) {
+                    Store.putBool(k, "1".equals(val));
+                    if (k.equals("led_screen") && !"1".equals(val)) main(LedCapture::stop);
+                } else {
+                    try {
+                        Store.putInt(k, Integer.parseInt(val));
+                    } catch (NumberFormatException e) {
+                        Store.putStr(k, val);
+                    }
+                }
+                return "";
+            }
+            case "ledtest":
+            case "ledtryfx":
+            case "ledtestfx":
+            case "ledendfx":
+                main(() -> {
+                    LedCtl.Local l = new LedCtl.Local(app);
+                    if ("ledtest".equals(cmd)) {
+                        if ("connect".equals(v)) LedStrip.connect(app, address());
+                        else if ("off".equals(v)) l.test(-1, 0, 0);
+                        else {
+                            String[] p = v.split(",");
+                            try {
+                                l.test(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]));
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    } else if ("ledtryfx".equals(cmd)) l.tryFx(num);
+                    else if ("ledtestfx".equals(cmd)) l.testFx(num);
+                    else l.endFx();
+                });
+                return "";
             case "ledopen":
                 main(() -> {
                     try {

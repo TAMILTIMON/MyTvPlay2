@@ -46,6 +46,17 @@ public class LedActivity extends Activity {
         c.startActivity(i);
     }
 
+    static final String EXTRA_IP = "led_ip";
+
+    /** The same screen on the phone: everything is read from / sent to the TV at ip. */
+    static void openRemote(Context c, String ip) {
+        c.startActivity(new Intent(c, LedActivity.class).putExtra(EXTRA_IP, ip));
+    }
+
+    private LedCtl C;
+    private LedCtl.Remote R;
+    private boolean loaded;
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private ScrollView scroll;
     private TextView nameLine, addrLine, statusLine, connLine, deviceLine, modeInfo;
@@ -197,6 +208,8 @@ public class LedActivity extends Activity {
     protected void onCreate(Bundle b) {
         Ui.apply(this);
         super.onCreate(b);
+        String rip = getIntent().getStringExtra(EXTRA_IP);
+        C = rip != null ? (R = new LedCtl.Remote(rip)) : new LedCtl.Local(this);
         scroll = new ScrollView(this);
         scroll.setBackgroundColor(Ui.BG);
         LinearLayout body = new LinearLayout(this);
@@ -235,6 +248,7 @@ public class LedActivity extends Activity {
 
         FrameLayout pic = new FrameLayout(this);
         glow = new GlowView(this);
+        glow.ctl = C;
         pic.addView(glow, new FrameLayout.LayoutParams(-1, -1));
         View scr = UiKit.roundButton(this, "screen-share", 44, true, v -> toggleScreen());
         FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM | Gravity.END);
@@ -294,10 +308,14 @@ public class LedActivity extends Activity {
         camPanel.setPadding(dp(10), 0, dp(6), dp(8));
         camPanel.setVisibility(View.GONE);
         list.addView(camPanel);
-        sliderRow(list, "sun", 0xFFF59E0B, T.t("Brightness"), "sun", 5, 100, LedSync.brightness(),
-                (val, done) -> Store.putInt("led_bright", val));
-        sliderRow(list, "sliders-horizontal", 0xFF3B82F6, T.t("Smoothness"), "sliders-horizontal", 0, 100, LedSync.smoothness(),
-                (val, done) -> Store.putInt("led_smooth", val));
+        sliderRow(list, "sun", 0xFFF59E0B, T.t("Brightness"), "sun", 5, 100, C.brightness(),
+                (val, done) -> {
+                    if (done || !C.remote()) C.set("led_bright", val);       // phone: sent when you let go
+                });
+        sliderRow(list, "sliders-horizontal", 0xFF3B82F6, T.t("Smoothness"), "sliders-horizontal", 0, 100, C.smoothness(),
+                (val, done) -> {
+                    if (done || !C.remote()) C.set("led_smooth", val);       // phone: sent when you let go
+                });
         addCard(body, list);
 
         // ── mode
@@ -353,20 +371,29 @@ public class LedActivity extends Activity {
         add(r1, dotPill(0xFF2563EB, T.t("Blue"), v -> test(0, 0, 255)));
         add(r1, dotPill(0xFFFFFFFF, T.t("White"), v -> test(255, 255, 255)));
         add(r1, pill("power", T.t("Off"), false, v -> {
-            if (ensureConnected()) {
-                LedStrip.write(LedStrip.power(false));
-                LedSync.showing(0, 0, 0, 0);
-            }
+            if (ensureConnected()) C.test(-1, 0, 0);
         }));
         controllerCard.addView(wrap(r1));
         addCard(body, controllerCard);
 
         scroll.addView(body);
         setContentView(scroll);
-        LedStrip.onStatus((text, ok) -> refresh());
         redraw();
-        main.postDelayed(ticker, 1000);
-        if (LedSync.address().isEmpty()) main.postDelayed(this::goController, 400);   // first time: find it first
+        if (R != null) {                                       // phone: the TV's state, every second
+            R.start(() -> {
+                if (!loaded && R.known()) {
+                    loaded = true;
+                    redraw();
+                } else refresh();
+            });
+            main.postDelayed(() -> {
+                if (!loaded) UiKit.makeToast(this, T.t("No answer about the LED strip — update ZH Play on the TV"), Toast.LENGTH_LONG).show();
+            }, 5000);
+        } else {
+            LedStrip.onStatus((text, ok) -> refresh());
+            main.postDelayed(ticker, 1000);
+            if (C.address().isEmpty()) main.postDelayed(this::goController, 400);   // first time: find it first
+        }
     }
 
     private final Runnable ticker = new Runnable() {
@@ -382,10 +409,14 @@ public class LedActivity extends Activity {
         super.onDestroy();
         main.removeCallbacksAndMessages(null);
         if (glow != null) glow.stop();
+        C.endFx();                                             // effects tried here: back to colours
+        if (R != null) {
+            R.stop();
+            return;
+        }
         LedStrip.onStatus(null);
         LedStrip.stopScan(this);
-        LedSync.hold(0);                                       // effects tried here: back to colours
-        if (LedSync.OFF.equals(LedSync.mode())) {
+        if (LedSync.OFF.equals(C.mode())) {
             LedStrip.disconnect();                             // only kept for testing while here
             LedCamera.stop();
         }
@@ -400,47 +431,49 @@ public class LedActivity extends Activity {
 
     /** Everything that depends on the settings. */
     private void redraw() {
-        boolean on = !LedSync.OFF.equals(LedSync.mode());
+        boolean on = !LedSync.OFF.equals(C.mode());
         powerHolder.removeAllViews();
         powerBtn = UiKit.roundButton(this, "power", 46, on, v -> power());
         powerHolder.addView(powerBtn, new FrameLayout.LayoutParams(dp(46), dp(46)));
         drawTiles();
         drawModePanel();
         drawLab();
-        motionVal.setText(T.t(LedSync.motionOn() ? "On" : "Off"));
+        motionVal.setText(T.t(C.motionOn() ? "On" : "Off"));
         drawScenes();
         drawMood();
-        camVal.setText(LedCamera.active() ? T.t("On") : LedCamera.wanted() ? T.t("Waiting") : T.t("Off"));
+        camVal.setText(C.cameraActive() ? T.t("On") : C.cameraWanted() ? T.t("Waiting") : T.t("Off"));
         refresh();
     }
 
     private void refresh() {
-        String addr = LedSync.address();
-        nameLine.setText(addr.isEmpty() ? T.t("No controller yet") : Store.getStr("led_name", "LED controller"));
-        addrLine.setText(addr.isEmpty() ? T.t("Tap the settings button to find it") : addr + "  ·  " + LedSync.modeLabel());
+        String addr = C.address();
+        nameLine.setText(addr.isEmpty() ? T.t("No controller yet") : C.name());
+        addrLine.setText(addr.isEmpty() ? T.t("Tap the settings button to find it") : addr + "  ·  " + C.modeLabel());
         deviceLine.setText(addr.isEmpty() ? T.t("No controller chosen yet")
-                : Store.getStr("led_name", "LED controller") + "  ·  " + addr);
-        boolean c = LedStrip.connected();
+                : C.name() + "  ·  " + addr);
+        boolean c = C.connected();
         connLine.setText((c ? "● " : "○ ") + T.t(c ? "Connected" : "Not connected"));
         connLine.setTextColor(c ? 0xFF34D399 : 0xFF94A3B8);
-        String st = LedSync.OFF.equals(LedSync.mode()) ? T.t("Off — press ⏻ to switch the lights on") : LedSync.status();
+        String st = LedSync.OFF.equals(C.mode()) ? T.t("Off — press ⏻ to switch the lights on") : C.status();
         statusLine.setText(st);
         showMoodNow();
         showCamera();
-        if (LedCapture.active() != screenShown) drawScreen();
+        if (C.screenActive() != screenShown) drawScreen();
         else if (screenVal.getText().length() == 0) drawScreen();
     }
 
     // ================================================================== ⏻ power
 
     private void power() {
-        if (LedSync.OFF.equals(LedSync.mode())) {
-            setMode(Store.getStr("led_last_mode", LedSync.MOVIE));
+        if (LedSync.OFF.equals(C.mode())) {
+            if (C.remote()) {
+                C.power(true);
+                redraw();
+            } else setMode(C.lastMode());
         } else {
-            Store.putStr("led_last_mode", LedSync.mode());
-            if (LedStrip.connected()) LedStrip.write(LedStrip.power(false));   // dark first, then stop
-            LedSync.showing(0, 0, 0, 0);
-            main.postDelayed(() -> setMode(LedSync.OFF), 300);
+            C.power(false);                                    // dark first, then stop
+            if (C.remote()) redraw();
+            else main.postDelayed(this::redraw, 450);
         }
     }
 
@@ -451,7 +484,7 @@ public class LedActivity extends Activity {
         String[][] m = {{LedSync.MOVIE, "film", T.t("Video")}, {LedSync.SOUND, "audio-lines", T.t("Music")},
                 {LedSync.BOTH, "clapperboard", T.t("Video + Music")}, {LedSync.COLOR, "palette", T.t("Colour")}};
         for (final String[] x : m) {
-            boolean on = x[0].equals(LedSync.mode());
+            boolean on = x[0].equals(C.mode());
             LinearLayout t = new LinearLayout(this);
             t.setOrientation(LinearLayout.VERTICAL);
             t.setGravity(Gravity.CENTER);
@@ -474,7 +507,7 @@ public class LedActivity extends Activity {
 
     private void drawModePanel() {
         modePanel.removeAllViews();
-        String m = LedSync.mode();
+        String m = C.mode();
         boolean video = LedSync.MOVIE.equals(m) || LedSync.BOTH.equals(m);
         boolean music = LedSync.SOUND.equals(m) || LedSync.BOTH.equals(m);
         modeInfo.setText(LedSync.OFF.equals(m) ? T.t("Choose how the lights follow the TV")
@@ -489,10 +522,10 @@ public class LedActivity extends Activity {
         modePanel.setVisibility(View.VISIBLE);
         if (video) {
             TextView v = text(14, Ui.TEXT, false);
-            v.setText(LedCapture.active() ? T.t("Following the whole screen — every app")
+            v.setText(C.screenActive() ? T.t("Following the whole screen — every app")
                     : T.t("Following videos in ZH Play. Turn on Screen follow for every other app."));
             modePanel.addView(v);
-            if (!LedCapture.active()) {
+            if (!C.screenActive()) {
                 LinearLayout r = row();
                 add(r, pill("screen-share", T.t("Screen follow"), false, x -> toggleScreen()));
                 modePanel.addView(r);
@@ -504,7 +537,7 @@ public class LedActivity extends Activity {
             v.setPadding(0, video ? dp(14) : 0, 0, 0);
             modePanel.addView(v);
             LinearLayout sw = row();
-            int cur = LedSync.soundColor();
+            int cur = C.soundColor();
             int[] cols = {0xFFFF0000, 0xFFFF6A00, 0xFFFFC400, 0xFF22FF44, 0xFF00E5FF, 0xFF1E40FF, 0xFF8B5CF6, 0xFFFF2DAA, 0xFFFFFFFF};
             for (final int col : cols) {
                 View dot = new View(this);
@@ -527,7 +560,7 @@ public class LedActivity extends Activity {
                 lp.setMargins(0, 0, dp(10), 0);
                 sw.addView(dot, lp);
             }
-            add(sw, pill("palette", T.t("Custom"), false, x -> ColorPick.pick(this, LedSync.soundColor(), this::setColor)));
+            add(sw, pill("palette", T.t("Custom"), false, x -> ColorPick.pick(this, C.soundColor(), this::setColor)));
             modePanel.addView(wrap(sw));
         }
         if (music) {
@@ -539,14 +572,19 @@ public class LedActivity extends Activity {
     }
 
     private void setColor(int c) {
-        Store.putInt("led_color", c);
+        C.set("led_color", c);
         drawModePanel();
     }
 
     private void setMode(String m) {
-        if (!LedSync.OFF.equals(m) && LedSync.address().isEmpty()) {
+        if (!LedSync.OFF.equals(m) && C.address().isEmpty()) {
             UiKit.makeToast(this, T.t("First find your LED controller"), Toast.LENGTH_LONG).show();
             goController();
+            return;
+        }
+        if (C.remote()) {                                      // the TV already has its permissions
+            C.mode(m);
+            redraw();
             return;
         }
         boolean sound = LedSync.SOUND.equals(m) || LedSync.BOTH.equals(m);
@@ -560,39 +598,38 @@ public class LedActivity extends Activity {
             askBt();
             return;
         }
-        Store.putStr("led_mode", m);
-        if (!LedSync.OFF.equals(m) && LedStrip.connected()) {
-            LedStrip.write(LedStrip.power(true));             // switched off with ⏻ before: light again
-            LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));
-        }
-        LedSync.settingsChanged(this);
+        C.mode(m);
         redraw();
     }
 
     // ================================================================== 📺 screen follow
 
     private void drawScreen() {
-        boolean on = screenShown = LedCapture.active();
-        screenVal.setText(on ? "✓ " + T.t("On") : LedCapture.wanted() ? T.t("Allow again") : T.t("Off"));
-        screenVal.setTextColor(on ? 0xFF34D399 : LedCapture.wanted() ? 0xFFF59E0B : Ui.DIM);
+        boolean on = screenShown = C.screenActive();
+        screenVal.setText(on ? "✓ " + T.t("On") : C.screenWanted() ? T.t("Allow again") : T.t("Off"));
+        screenVal.setTextColor(on ? 0xFF34D399 : C.screenWanted() ? 0xFFF59E0B : Ui.DIM);
         if (modePanel != null) drawModePanel();
     }
 
     private void toggleScreen() {
-        if (LedCapture.active()) {
-            Store.putBool("led_screen", false);
-            LedCapture.stop();
+        if (C.screenActive()) {
+            C.set("led_screen", false);
+            if (!C.remote()) LedCapture.stop();
             drawScreen();
             UiKit.makeToast(this, T.t("Screen follow is off"), Toast.LENGTH_SHORT).show();
         } else askScreen();
     }
 
     private void askScreen() {
+        if (C.remote()) {
+            onTv(T.t("Screen follow needs Android's permission on the TV itself"));
+            return;
+        }
         if (Build.VERSION.SDK_INT < 21) {
             UiKit.makeToast(this, T.t("This Android is too old for screen follow"), Toast.LENGTH_LONG).show();
             return;
         }
-        if (LedSync.address().isEmpty()) {
+        if (C.address().isEmpty()) {
             UiKit.makeToast(this, T.t("First find your LED controller"), Toast.LENGTH_LONG).show();
             goController();
             return;
@@ -626,8 +663,8 @@ public class LedActivity extends Activity {
             UiKit.makeToast(this, T.t("Screen follow needs that permission"), Toast.LENGTH_LONG).show();
             return;
         }
-        Store.putBool("led_screen", true);
-        if (LedSync.OFF.equals(LedSync.mode())) Store.putStr("led_mode", LedSync.MOVIE);   // following the screen = video colours
+        C.set("led_screen", true);
+        if (LedSync.OFF.equals(C.mode())) C.set("led_mode", LedSync.MOVIE);   // following the screen = video colours
         LedService.startCapture(this, res, data);
         UiKit.makeToast(this, T.t("The lights now follow the whole screen"), Toast.LENGTH_LONG).show();
         main.postDelayed(this::redraw, 800);
@@ -668,8 +705,8 @@ public class LedActivity extends Activity {
         fxSaved.setPadding(dp(2), dp(10), 0, 0);
         p.addView(fxSaved);
         LinearLayout ts = row();
-        add(ts, pill("flask-conical", T.t("Test") + " →", false, v -> testFx(LedSync.fxRight())));
-        add(ts, pill("flask-conical", T.t("Test") + " ←", false, v -> testFx(LedSync.fxLeft())));
+        add(ts, pill("flask-conical", T.t("Test") + " →", false, v -> testFx(C.fxRight())));
+        add(ts, pill("flask-conical", T.t("Test") + " ←", false, v -> testFx(C.fxLeft())));
         p.addView(wrap(ts));
         TextView ll = text(13, Ui.DIM, true);
         ll.setText(T.t("How long the light runs"));
@@ -681,7 +718,7 @@ public class LedActivity extends Activity {
 
     private void drawLab() {
         fxNumber.setText(T.t("Effect") + " " + fxTry());
-        int r = LedSync.fxRight(), l = LedSync.fxLeft();
+        int r = C.fxRight(), l = C.fxLeft();
         fxSaved.setText("→ " + T.t("Right") + ": " + (r > 0 ? T.t("effect") + " " + r : "—")
                 + "     ← " + T.t("Left") + ": " + (l > 0 ? T.t("effect") + " " + l : "—"));
         labVal.setText(r > 0 || l > 0 ? "→ " + (r > 0 ? r : "—") + "  ← " + (l > 0 ? l : "—") : T.t("Set up"));
@@ -689,8 +726,8 @@ public class LedActivity extends Activity {
         int[][] lens = {{900, 0}, {1500, 1}, {2500, 2}};
         String[] names = {T.t("Short"), T.t("Medium"), T.t("Long")};
         for (final int[] x : lens)
-            add(lenRow, pill("timer", names[x[1]], LedSync.fxMs() == x[0], v -> {
-                Store.putInt("led_fx_ms", x[0]);
+            add(lenRow, pill("timer", names[x[1]], C.fxMs() == x[0], v -> {
+                C.set("led_fx_ms", x[0]);
                 drawLab();
             }));
     }
@@ -717,26 +754,26 @@ public class LedActivity extends Activity {
 
     private void drawScenes() {
         int count = 0;
-        for (String[] x : SCENES) if (LedSync.sceneOn(x[0], "1".equals(x[4]))) count++;
-        scenesVal.setText(LedSync.scenesOn() ? T.t("On") + " · " + count : T.t("Off"));
+        for (String[] x : SCENES) if (C.sceneOn(x[0], "1".equals(x[4]))) count++;
+        scenesVal.setText(C.scenesOn() ? T.t("On") + " · " + count : T.t("Off"));
         scenesPanel.removeAllViews();
         TextView n = text(13, Ui.DIM, false);
         n.setText(T.t("ZH Play watches the picture and hears the sound, and plays a light effect that fits the scene. Fire, police lights, lightning and heartbeat need a video (ZH Play's player, or Screen follow). Explosion sounds and strobe need the TV's sound."));
         n.setPadding(dp(2), dp(4), 0, dp(4));
         scenesPanel.addView(n);
         LinearLayout m = row();
-        add(m, pill("clapperboard", T.t("Movie effects") + ": " + T.t(LedSync.scenesOn() ? "On" : "Off"), LedSync.scenesOn(), v -> {
-            Store.putBool("led_scenes", !LedSync.scenesOn());
+        add(m, pill("clapperboard", T.t("Movie effects") + ": " + T.t(C.scenesOn() ? "On" : "Off"), C.scenesOn(), v -> {
+            C.set("led_scenes", !C.scenesOn());
             drawScenes();
         }));
         scenesPanel.addView(m);
-        if (!LedSync.scenesOn()) return;
+        if (!C.scenesOn()) return;
         for (final String[] x : SCENES) {
-            final boolean on = LedSync.sceneOn(x[0], "1".equals(x[4]));
+            final boolean on = C.sceneOn(x[0], "1".equals(x[4]));
             LinearLayout r = row();
             r.setGravity(Gravity.CENTER_VERTICAL);
             add(r, pill(x[1], T.t(x[2]) + ": " + T.t(on ? "On" : "Off"), on, v -> {
-                Store.putBool("led_sc_" + x[0], !on);
+                C.set("led_sc_" + x[0], !on);
                 drawScenes();
             }));
             scenesPanel.addView(r);
@@ -766,9 +803,9 @@ public class LedActivity extends Activity {
             {LedMood.CALM, "sun-dim", "Calm", "Warm and steady"}};
 
     private void drawMood() {
-        int pick = LedSync.moodPick();
+        int pick = C.moodPick();
         moodVal.setText(pick == LedSync.MOOD_OFF ? T.t("Off") : pick == LedMood.AUTO
-                ? T.t("Auto") + (LedSync.moodLabel().isEmpty() ? "" : " · " + LedSync.moodLabel()) : LedMood.name(pick));
+                ? T.t("Auto") + (C.moodLabel().isEmpty() ? "" : " · " + C.moodLabel()) : LedMood.name(pick));
         moodPanel.removeAllViews();
         moodNow = null;
         TextView n = text(13, Ui.DIM, false);
@@ -780,7 +817,7 @@ public class LedActivity extends Activity {
             boolean on = id == pick;
             LinearLayout r = row();
             TextView b = pill((String) x[1], T.t((String) x[2]), on, v -> {
-                LedSync.setMoodPick(id);
+                C.moodPick(id);
                 drawMood();
                 View again = moodPanel.findViewWithTag("mood" + id);
                 if (again != null) again.requestFocus();
@@ -803,7 +840,9 @@ public class LedActivity extends Activity {
         t.setText(T.t("Mood strength"));
         t.setPadding(dp(2), 0, dp(10), 0);
         r.addView(t);
-        Glide s = new Glide(this, 0, 100, LedSync.moodStrength(), (val, done) -> Store.putInt("led_mood_str", val));
+        Glide s = new Glide(this, 0, 100, C.moodStrength(), (val, done) -> {
+                    if (done || !C.remote()) C.set("led_mood_str", val);       // phone: sent when you let go
+                });
         r.addView(s, new LinearLayout.LayoutParams(0, dp(48), 1));
         moodPanel.addView(r);
         moodNow = text(14, Ui.TEXT, true);
@@ -814,9 +853,9 @@ public class LedActivity extends Activity {
 
     private void showMoodNow() {
         if (moodNow == null || moodVal == null) return;
-        int pick = LedSync.moodPick();
+        int pick = C.moodPick();
         if (pick == LedSync.MOOD_OFF) return;
-        String m = LedSync.moodLabel();
+        String m = C.moodLabel();
         moodNow.setText(pick == LedMood.AUTO
                 ? T.t("Mood right now") + ": " + (m.isEmpty() ? T.t("watching… (needs about 20 seconds of video)") : m)
                 : T.t("Lights set for") + ": " + LedMood.name(pick) + " · " + T.t("for the whole movie"));
@@ -829,6 +868,25 @@ public class LedActivity extends Activity {
         camPanel.removeAllViews();
         camStatus = null;
         camPreview = null;
+        if (C.remote()) {                                      // the camera is plugged into the TV
+            TextView n = text(13, Ui.DIM, false);
+            n.setText(T.t("The camera is plugged into the TV. Switch it on or off here; finding it, allowing it and aiming it are done on the TV."));
+            n.setPadding(dp(2), dp(4), 0, dp(6));
+            camPanel.addView(n);
+            LinearLayout r = row();
+            final boolean on = C.cameraWanted();
+            add(r, pill("monitor", T.t("Use the camera for the lights") + ": " + T.t(on ? "On" : "Off"), on, v -> {
+                C.camera(!on);
+                drawCamera();
+            }));
+            add(r, pill("tv", T.t("Camera setup on the TV"), false, v -> ((LedCtl.Remote) C).openOnTv()));
+            camPanel.addView(wrap(r));
+            camStatus = text(13, Ui.DIM, false);
+            camStatus.setPadding(dp(2), dp(8), 0, 0);
+            camPanel.addView(camStatus);
+            showCamera();
+            return;
+        }
         TextView n = text(13, Ui.DIM, false);
         n.setText(T.t("Not needed for videos in ZH Play — ZH Play sees those itself. A camera pointed at the TV lets the lights follow what ZH Play can't see: Netflix, Prime, Hotstar, a set-top box or HDMI input. Point it so the TV fills most of its view."));
         n.setPadding(dp(2), dp(4), 0, dp(6));
@@ -866,19 +924,19 @@ public class LedActivity extends Activity {
                     add(cr, pill("camera", f.name, f.id.equals(cur), v -> {
                         Store.putStr("led_camera_id", f.id);
                         LedCamera.stop();
-                        if (LedCamera.wanted()) LedCamera.start(getApplicationContext());
+                        if (C.cameraWanted()) LedCamera.start(getApplicationContext());
                         drawCamera();
                     }));
             camPanel.addView(wrap(cr));
             LinearLayout ur = row();
-            boolean on = LedCamera.wanted();
+            boolean on = C.cameraWanted();
             add(ur, pill("monitor", T.t("Use the camera for the lights") + ": " + T.t(on ? "On" : "Off"), on, v -> {
                 if (!LedCamera.cameraAllowed(this)) {
                     if (Build.VERSION.SDK_INT >= 23) requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAM);
                     return;
                 }
-                boolean now = !LedCamera.wanted();
-                Store.putBool("led_camera", now);
+                boolean now = !C.cameraWanted();
+                C.set("led_camera", now);
                 if (now) LedCamera.start(getApplicationContext());
                 else LedCamera.stop();
                 LedSync.settingsChanged(this);
@@ -911,13 +969,13 @@ public class LedActivity extends Activity {
 
     private void showCamera() {
         if (camVal != null)
-            camVal.setText(LedCamera.active() ? T.t("On") : LedCamera.wanted() ? T.t("Waiting") : T.t("Off"));
+            camVal.setText(C.cameraActive() ? T.t("On") : C.cameraWanted() ? T.t("Waiting") : T.t("Off"));
         if (camStatus == null || camPanel.getVisibility() != View.VISIBLE) return;
-        camStatus.setText(LedCamera.active() ? T.t("Camera on — the lights follow what it sees")
-                : !LedCamera.error().isEmpty() ? LedCamera.error()
-                : LedCamera.wanted() ? T.t("Starting the camera…") : T.t("Camera not in use"));
+        camStatus.setText(C.cameraActive() ? T.t("Camera on — the lights follow what it sees")
+                : !C.cameraError().isEmpty() ? C.cameraError()
+                : C.cameraWanted() ? T.t("Starting the camera…") : T.t("Camera not in use"));
         int[] f = LedCamera.lastFrame();
-        if (camPreview != null && f != null && LedCamera.active()) {
+        if (camPreview != null && f != null && C.cameraActive()) {
             try {
                 camPreview.setImageBitmap(android.graphics.Bitmap.createBitmap(f, LedCamera.lastW(), LedCamera.lastH(),
                         android.graphics.Bitmap.Config.ARGB_8888));
@@ -927,38 +985,36 @@ public class LedActivity extends Activity {
     }
 
     private void toggleMotion() {
-        if (!LedSync.motionOn()) {
-            if (LedSync.fxRight() <= 0 && LedSync.fxLeft() <= 0) {
+        if (!C.motionOn()) {
+            if (C.fxRight() <= 0 && C.fxLeft() <= 0) {
                 UiKit.makeToast(this, T.t("First mark a RIGHT and a LEFT effect in Effects lab"), Toast.LENGTH_LONG).show();
                 if (labPanel.getVisibility() != View.VISIBLE) toggleLab();
                 return;
             }
-            if (LedSync.OFF.equals(LedSync.mode())) {
+            if (LedSync.OFF.equals(C.mode())) {
                 setMode(LedSync.MOVIE);
-                if (LedSync.OFF.equals(LedSync.mode())) return;   // waiting for a permission
+                if (LedSync.OFF.equals(C.mode())) return;   // waiting for a permission
             }
-            Store.putBool("led_motion", true);
-        } else Store.putBool("led_motion", false);
+            C.set("led_motion", true);
+        } else C.set("led_motion", false);
         redraw();
     }
 
     private int fxTry() {
-        return Store.getInt("led_fx_try", 1);
+        return C.fxTry();
     }
 
     private void tryFx(int n) {
         if (n < 1) n = 250;
         if (n > 250) n = 1;
-        Store.putInt("led_fx_try", n);
+        C.set("led_fx_try", n);
         fxNumber.setText(T.t("Effect") + " " + n);
         if (!ensureConnected()) return;
-        LedSync.hold(30000);                                   // the sync leaves the strip alone meanwhile
-        LedStrip.write(LedStrip.power(true));
-        LedStrip.write(LedStrip.effect(n));
+        C.tryFx(n);
     }
 
     private void mark(String key) {
-        Store.putInt(key, fxTry());
+        C.set(key, fxTry());
         UiKit.makeToast(this, T.t("Saved effect") + " " + fxTry(), Toast.LENGTH_SHORT).show();
         drawLab();
     }
@@ -969,13 +1025,7 @@ public class LedActivity extends Activity {
             return;
         }
         if (!ensureConnected()) return;
-        LedSync.hold(LedSync.fxMs() + 300);
-        LedStrip.write(LedStrip.power(true));
-        LedStrip.write(LedStrip.effect(fx));
-        main.postDelayed(() -> {
-            LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));       // back to a plain colour
-            LedStrip.sendColor(255, 255, 255, Math.round(255 * LedSync.brightness() / 100f));
-        }, LedSync.fxMs());
+        C.testFx(fx);
     }
 
     // ================================================================== permissions
@@ -1024,7 +1074,19 @@ public class LedActivity extends Activity {
 
     // ================================================================== finding / testing
 
+    /** Something only the TV can do (Android asks there): offer to open the LED strip screen on the TV. */
+    private void onTv(String why) {
+        new UiDialog(this).setTitle(T.t("Do this on the TV"))
+                .setMessage(why + ". " + T.t("Open the LED strip screen on the TV now?"))
+                .setPositiveButton(T.t("Open on TV"), (d, w) -> ((LedCtl.Remote) C).openOnTv())
+                .setNegativeButton(T.t("Cancel"), null).show();
+    }
+
     private void find() {
+        if (C.remote()) {
+            onTv(T.t("The TV looks for the controller with its own Bluetooth"));
+            return;
+        }
         if (!btAllowed()) {
             askBt();
             return;
@@ -1040,7 +1102,7 @@ public class LedActivity extends Activity {
             seen.add(addr);
             searching.setText(T.t("Choose your controller:"));
             LinearLayout r = row();
-            add(r, pill("lightbulb", name + "   " + addr, addr.equals(LedSync.address()), v -> choose(name, addr)));
+            add(r, pill("lightbulb", name + "   " + addr, addr.equals(C.address()), v -> choose(name, addr)));
             found.addView(r);
         }), 9000);
         if (!started) {
@@ -1065,13 +1127,14 @@ public class LedActivity extends Activity {
     }
 
     private boolean ensureConnected() {
-        if (LedSync.address().isEmpty()) {
+        if (C.address().isEmpty()) {
             UiKit.makeToast(this, T.t("First find your LED controller"), Toast.LENGTH_LONG).show();
             goController();
             return false;
         }
-        if (!LedStrip.connected()) {
-            LedStrip.connect(this, LedSync.address());
+        if (!C.connected()) {
+            if (C.remote()) C.test(-2, 0, 0);                  // the TV connects
+            else LedStrip.connect(this, C.address());
             UiKit.makeToast(this, T.t("Connecting… try again in a moment"), Toast.LENGTH_SHORT).show();
             return false;
         }
@@ -1080,11 +1143,7 @@ public class LedActivity extends Activity {
 
     private void test(int r, int g, int b) {
         if (!ensureConnected()) return;
-        int l = Math.round(255 * LedSync.brightness() / 100f);
-        LedStrip.write(LedStrip.power(true));
-        LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));
-        LedStrip.sendColor(r, g, b, l);
-        LedSync.showing(r, g, b, l);
+        C.test(r, g, b);
     }
 
     // ================================================================== left ↔ right slider
@@ -1231,6 +1290,8 @@ public class LedActivity extends Activity {
             }
         };
 
+        LedCtl ctl;
+
         GlowView(Context c) {
             super(c);
             setLayerType(LAYER_TYPE_SOFTWARE, null);             // the blur needs it
@@ -1249,7 +1310,7 @@ public class LedActivity extends Activity {
         protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), d = getResources().getDisplayMetrics().density;
             if (w <= 0 || h <= 0) return;
-            int s = LedSync.shown();
+            int s = ctl == null ? 0 : ctl.shown();
             float tr = (s >> 16) & 255, tg = (s >> 8) & 255, tb = s & 255, ta = ((s >>> 24) & 255) / 255f;
             cr += (tr - cr) * 0.35f;
             cg += (tg - cg) * 0.35f;
@@ -1277,7 +1338,7 @@ public class LedActivity extends Activity {
             tvP.setStrokeWidth(3 * d);
             c.drawRoundRect(r, 5 * d, 5 * d, tvP);
             // the LEDs along the back edge (a soft wave while the moving light plays)
-            int dir = LedSync.runningDir();
+            int dir = ctl == null ? 0 : ctl.runningDir();
             long now = System.currentTimeMillis();
             int n = 22;
             for (int i = 0; i < n; i++) {
