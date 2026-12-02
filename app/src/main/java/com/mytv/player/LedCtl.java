@@ -298,7 +298,10 @@ abstract class LedCtl {
     static final class Remote extends LedCtl {
         private final String ip;
         private volatile JSONObject L = new JSONObject();
-        private final java.util.concurrent.ExecutorService io = java.util.concurrent.Executors.newSingleThreadExecutor();
+        private final java.util.concurrent.ExecutorService io = java.util.concurrent.Executors.newSingleThreadExecutor();   // reading
+        private final java.util.concurrent.ExecutorService out = java.util.concurrent.Executors.newSingleThreadExecutor();  // changes (never wait behind a slow read)
+        private volatile boolean small = true;                  // the TV answers /led (newer TVs): much less to fetch
+        private volatile long lastSend;
         private volatile Runnable onChange;
         private volatile boolean polling, stopped;
         private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -338,8 +341,20 @@ abstract class LedCtl {
             polling = true;
             io.execute(() -> {
                 try {
-                    JSONObject st = TvClient.post(ip, "/state", new HashMap<String, String>());
-                    JSONObject l = st.optJSONObject("led");
+                    JSONObject l = null;
+                    if (small) {
+                        try {
+                            l = TvClient.postDirect(ip, "/led", new HashMap<String, String>());
+                            if (!l.has("mode")) l = null;
+                        } catch (TvClient.AuthNeeded e) {
+                            throw e;
+                        } catch (Exception e) {
+                            l = null;
+                        }
+                        if (l == null) small = false;           // an older TV: the full state has it
+                    }
+                    if (l == null) l = TvClient.postDirect(ip, "/state", new HashMap<String, String>()).optJSONObject("led");
+                    if (l != null && System.currentTimeMillis() - lastSend < 700) l = null;   // a change is on its way: keep what the screen shows
                     if (l != null) {
                         L = l;
                         Runnable r = onChange;
@@ -357,17 +372,28 @@ abstract class LedCtl {
             m.put("c", c);
             m.put("v", v);
             m.put("b", "");
-            io.execute(() -> {
-                try {
-                    final JSONObject r = TvClient.post(ip, "/cmd", m);
-                    final String msg = r.optString("msg");
-                    if (!msg.isEmpty()) main.post(() -> {
-                        android.app.Activity a = App.top();
-                        if (a != null) UiKit.makeToast(a, msg, android.widget.Toast.LENGTH_SHORT).show();
-                    });
-                } catch (Exception ignored) {
+            lastSend = System.currentTimeMillis();
+            out.execute(() -> {
+                String msg = null;
+                for (int i = 0; i < 3 && msg == null; i++) {           // a busy / slow moment: try again
+                    try {
+                        msg = TvClient.post(ip, "/cmd", m).optString("msg");
+                    } catch (TvClient.AuthNeeded e) {
+                        msg = T.t("Pair with the TV again");
+                    } catch (Exception e) {
+                        try {
+                            Thread.sleep(300);
+                        } catch (InterruptedException ignored) {
+                        }
+                    }
                 }
-                main.postDelayed(this::refresh, 250);
+                final String show = msg == null ? T.t("Couldn't reach the TV — try again") : msg;
+                if (!show.isEmpty()) main.post(() -> {
+                    android.app.Activity a = App.top();
+                    if (a != null) UiKit.makeToast(a, show, android.widget.Toast.LENGTH_SHORT).show();
+                });
+                lastSend = System.currentTimeMillis();
+                main.postDelayed(this::refresh, 300);
             });
         }
 

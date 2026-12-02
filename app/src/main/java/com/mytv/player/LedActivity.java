@@ -63,7 +63,8 @@ public class LedActivity extends Activity {
     private TextView screenVal, labVal, motionVal, scenesVal, moodVal, moodNow;
     private LinearLayout scenesPanel, moodPanel, camPanel;
     private TextView camVal, camStatus;
-    private ImageView camPreview;
+    private ImageView camPreview, seenView;
+    private TextView seenLabel;
     private ImageView powerBtn;
     private FrameLayout powerHolder;
     private GlowView glow;
@@ -264,6 +265,17 @@ public class LedActivity extends Activity {
         statusLine = text(13, Ui.DIM, false);
         statusLine.setPadding(dp(2), dp(8), 0, 0);
         dev.addView(statusLine);
+        if (!C.remote()) {                                     // what the lights are looking at, with the bars marked
+            seenLabel = text(12, Ui.DIM, false);
+            seenLabel.setText(T.t("What the lights see (the frame = the movie, black bars left out):"));
+            seenLabel.setPadding(dp(2), dp(8), 0, dp(4));
+            seenLabel.setVisibility(View.GONE);
+            dev.addView(seenLabel);
+            seenView = new ImageView(this);
+            seenView.setScaleType(ImageView.ScaleType.FIT_XY);
+            seenView.setVisibility(View.GONE);
+            dev.addView(seenView, new LinearLayout.LayoutParams(dp(176), dp(99)));
+        }
         addCard(body, dev);
 
         // ── feature list
@@ -456,10 +468,36 @@ public class LedActivity extends Activity {
         connLine.setTextColor(c ? 0xFF34D399 : 0xFF94A3B8);
         String st = LedSync.OFF.equals(C.mode()) ? T.t("Off — press ⏻ to switch the lights on") : C.status();
         statusLine.setText(st);
+        showSeen();
         showMoodNow();
         showCamera();
         if (C.screenActive() != screenShown) drawScreen();
         else if (screenVal.getText().length() == 0) drawScreen();
+    }
+
+    /** The picture the lights used last, with a frame around the part counted as the movie. */
+    private void showSeen() {
+        if (seenView == null) return;
+        int[] px = LedSync.seen, a = LedSync.seenArea;
+        int w = LedSync.seenW, h = LedSync.seenH;
+        boolean show = px != null && a != null && w > 0 && h > 0 && !LedSync.OFF.equals(C.mode());
+        seenView.setVisibility(show ? View.VISIBLE : View.GONE);
+        seenLabel.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show) return;
+        try {
+            int k = 4;                                          // bigger, so the frame line is sharp
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w * k, h * k, android.graphics.Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(b);
+            android.graphics.Bitmap small = android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            c.drawBitmap(small, null, new android.graphics.Rect(0, 0, w * k, h * k), null);
+            Paint p = new Paint();
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2);
+            p.setColor(0xFF34D399);
+            c.drawRect(a[0] * k + 1, a[1] * k + 1, a[2] * k - 1, a[3] * k - 1, p);
+            seenView.setImageBitmap(b);
+        } catch (Throwable ignored) {
+        }
     }
 
     // ================================================================== ⏻ power

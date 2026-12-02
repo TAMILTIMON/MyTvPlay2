@@ -684,6 +684,9 @@ public class WebServer extends NanoHTTPD {
                 case "/options":
                     return json(PlayerActivity.optionsJson().toString());
 
+                case "/led":                                   // 💡 just the LED strip state (the phone's LED screen)
+                    return json(LedSync.stateJson().toString());
+
                 case "/cmd": {
                     String c = val(p, "c");
                     String v = val(p, "v");

@@ -244,7 +244,12 @@ final class LedSync {
     private static volatile int[] movieRgb;                    // latest movie colour
     private static volatile float movieLevel = 1f;             // how bright the scene is
     private static long lastSample, lastSent, fxUntil, lastScreen;
-    private static volatile boolean playerShown;
+    private static volatile boolean playerShown, playerUsable;
+    private static volatile long lastPlayerGood;
+    private static int sentBright = -1;
+    static volatile int[] seen, seenArea;                       // the last picture used + where the movie is (preview)
+    static volatile int seenW, seenH;
+    private static boolean wasConnected;
     private static boolean holding;
     private static int fxDir;
     private static int sentR = -1, sentG, sentB, sentL;
@@ -264,10 +269,13 @@ final class LedSync {
     private static void step() {
         long now = System.currentTimeMillis();
         View pv = video.get();
-        playerShown = pv != null && pv.isShown();
-        boolean camera = !playerShown && LedCamera.active() && movieRgb != null;
-        boolean screen = !playerShown && (LedCapture.active() || camera) && movieRgb != null;   // protected video (black): keep the last colour
-        boolean movie = movieOn() && (playerShown || screen);
+        playerShown = pv != null && pv.isShown() && pv.getWindowVisibility() == View.VISIBLE;
+        // some TVs (Mi TV…) draw the video on a hidden layer: ZH Play then reads only black → use the camera / screen
+        playerUsable = playerShown && now - lastPlayerGood < 2500;
+        boolean camera = !playerUsable && LedCamera.active() && movieRgb != null;
+        boolean screen = !playerUsable && (LedCapture.active() || camera) && movieRgb != null;   // protected video (black): keep the last colour
+        boolean movie = movieOn() && (playerUsable || screen);
+        boolean blind = movieOn() && playerShown && !playerUsable && !screen;
         if (playerShown && (movieOn() || motionOn()) && now - lastSample > 120) {
             lastSample = now;
             sampleMovie();
@@ -310,6 +318,10 @@ final class LedSync {
         if (movie && movieRgb != null) {
             target = movieRgb;
             level = movieLevel;
+        } else if (blind) {                                      // can't see the video: a soft glow, not full white
+            int c = soundColor();
+            target = new int[]{Color.red(c), Color.green(c), Color.blue(c)};
+            level = 0.35f;
         } else {
             int c = soundColor();
             target = new int[]{Color.red(c), Color.green(c), Color.blue(c)};
@@ -342,6 +354,15 @@ final class LedSync {
         for (int i = 0; i < 3; i++) cur[i] += (target[i] - cur[i]) * k;
         curLevel += (level - curLevel) * (instant ? 1f : soundOn() ? Math.max(k, 0.6f) : k);
         int r = Math.round(cur[0]), g = Math.round(cur[1]), b = Math.round(cur[2]);
+        boolean conn = LedStrip.connected();
+        if (conn && !wasConnected) sentBright = -1;              // (re)connected: tell it everything again
+        wasConnected = conn;
+        int bright = brightness();
+        if (conn && bright != sentBright) {                      // the controller's own brightness = the slider
+            LedStrip.write(LedStrip.brightness(Math.round(255 * bright / 100f)));
+            sentBright = bright;
+            sentL = -99;
+        }
         int l = Math.round(255 * brightness() / 100f * Math.max(0.02f, Math.min(1f, curLevel)));
         boolean changed = Math.abs(r - sentR) + Math.abs(g - sentG) + Math.abs(b - sentB) > 3 || Math.abs(l - sentL) > 3;
         if ((changed || now - lastSent > 1500) && LedStrip.connected()) {
@@ -354,6 +375,7 @@ final class LedSync {
             lastSent = now;
         }
         status = !LedStrip.connected() ? T.t("Waiting for the LED strip…")
+                : blind ? T.t("This TV hides ZH Play's video picture from apps — turn on Camera (or Screen follow) so the lights see it")
                 : movie ? (camera ? T.t("Following the camera") : screen ? T.t("Following the screen") : T.t("Following the movie"))
                         + (soundOn() ? " + " + T.t("sound") : "") + (motionOn() ? " + " + T.t("moving light") : "")
                 : soundOn() ? (LedSound.hearing() ? T.t("Following the sound") : T.t("This TV doesn't share its sound"))
@@ -391,12 +413,26 @@ final class LedSync {
         int w = b.getWidth(), hh = b.getHeight();
         int[] px = new int[w * hh];
         b.getPixels(px, 0, w, 0, 0, w, hh);
-        use(px, w, hh, System.currentTimeMillis(), true);
+        if (!hasPicture(px)) return;                            // all black: this TV hides the video from apps
+        long now = System.currentTimeMillis();
+        lastPlayerGood = now;
+        use(px, w, hh, now, true);
+    }
+
+    /** Anything visible at all (a copy of a hidden video layer comes back completely black). Pure Java. */
+    static boolean hasPicture(int[] px) {
+        int lit = 0;
+        for (int p : px) if (((p >> 16) & 255) > 14 || ((p >> 8) & 255) > 14 || (p & 255) > 14) lit++;
+        return lit > px.length * 3 / 100;
     }
 
     /** Black bars cut off first, then colour, movie effects, mood and movement from the real picture. */
     private static void use(int[] px, int w, int hh, long now, boolean colour) {
         int[] a = steadyArea(px, w, hh);
+        seen = px;
+        seenW = w;
+        seenH = hh;
+        seenArea = a;
         int cw = Math.max(1, a[2] - a[0]), ch = Math.max(1, a[3] - a[1]);
         int[] cp = px;
         if (cw != w || ch != hh) {
@@ -422,7 +458,8 @@ final class LedSync {
     }
 
     private static void outside(int[] px, int w, int hh, long now) {
-        if (!running || playerShown) return;
+        if (!running || playerUsable) return;                    // ZH Play's own picture is better, when it can read it
+        if (!hasPicture(px)) return;                             // only a logo / subtitles on black: keep the last colour
         lastScreen = now;
         use(px, w, hh, now, movieOn());
     }
@@ -489,45 +526,49 @@ final class LedSync {
      * (or left / right) are found and left out. {x0, y0, x1, y1}. At most 35 % per side. Pure Java.
      */
     static int[] pictureArea(int[] px, int w, int h) {
-        float[] rowM = new float[h], rowS = new float[h], colM = new float[w], colS = new float[w];
-        float[] l = new float[w * h];
+        // a row / column is "bar" when almost all of it is near-black (a logo or subtitles in the bar are allowed)
+        boolean[] dark = new boolean[w * h];
         for (int i = 0; i < w * h; i++) {
             int p = px[i];
-            l[i] = (0.299f * ((p >> 16) & 255) + 0.587f * ((p >> 8) & 255) + 0.114f * (p & 255)) / 255f;
+            float l = (0.299f * ((p >> 16) & 255) + 0.587f * ((p >> 8) & 255) + 0.114f * (p & 255)) / 255f;
+            dark[i] = l < 0.10f;
         }
-        for (int y = 0; y < h; y++) {
-            float m = 0, q = 0;
-            for (int x = 0; x < w; x++) {
-                m += l[y * w + x];
-                q += l[y * w + x] * l[y * w + x];
-            }
-            m /= w;
-            rowM[y] = m;
-            rowS[y] = (float) Math.sqrt(Math.max(0, q / w - m * m));
-        }
-        for (int x = 0; x < w; x++) {
-            float m = 0, q = 0;
-            for (int y = 0; y < h; y++) {
-                m += l[y * w + x];
-                q += l[y * w + x] * l[y * w + x];
-            }
-            m /= h;
-            colM[x] = m;
-            colS[x] = (float) Math.sqrt(Math.max(0, q / h - m * m));
-        }
-        // the middle of the picture: the bars must be darker and flatter than it
-        float mid = 0;
-        for (int y = h / 4; y < h - h / 4; y++) mid += rowM[y];
-        mid /= Math.max(1, h - 2 * (h / 4));
-        float limit = Math.min(0.22f, mid - 0.04f);
-        int top = 0, bot = 0, left = 0, right = 0;
-        while (top < h * 0.35f && rowM[top] < limit && rowS[top] < 0.05f) top++;
-        while (bot < h * 0.35f && rowM[h - 1 - bot] < limit && rowS[h - 1 - bot] < 0.05f) bot++;
-        while (left < w * 0.35f && colM[left] < limit && colS[left] < 0.05f) left++;
-        while (right < w * 0.35f && colM[w - 1 - right] < limit && colS[w - 1 - right] < 0.05f) right++;
-        if (top >= h * 0.35f || bot >= h * 0.35f) top = bot = 0;     // a dark scene, not bars
-        if (left >= w * 0.35f || right >= w * 0.35f) left = right = 0;
+        // from each edge inwards; a line or two of subtitles / a logo inside the bar doesn't end it
+        int top = edge(dark, w, h, 0, 1, true), bot = edge(dark, w, h, h - 1, -1, true);
+        int left = edge(dark, w, h, 0, 1, false), right = edge(dark, w, h, w - 1, -1, false);
+        if (top + bot >= h * 0.8f) top = bot = 0;                // (almost) all dark: a dark scene, not bars
+        if (left + right >= w * 0.8f) left = right = 0;
         return new int[]{left, top, w - right, h - bot};
+    }
+
+    /** How many rows (or columns) from this edge are bar. */
+    private static int edge(boolean[] d, int w, int h, int start, int step, boolean rows) {
+        int n = rows ? h : w, max = Math.round(n * 0.45f), bar = 0, gap = 0;
+        for (int i = 0; i < max; i++) {
+            int at = start + i * step;
+            boolean dk = rows ? rowDark(d, w, at) : colDark(d, w, h, at);
+            if (dk) {
+                bar = i + 1;
+                gap = 0;
+            } else if (bar > 0 && ++gap <= 2) {
+                // maybe subtitles in the bar: look further
+            } else if (bar == 0 && i < 2) {
+                // a logo right at the edge: look further
+            } else break;
+        }
+        return bar;
+    }
+
+    private static boolean rowDark(boolean[] d, int w, int y) {
+        int n = 0;
+        for (int x = 0; x < w; x++) if (d[y * w + x]) n++;
+        return n >= w * 0.88f;
+    }
+
+    private static boolean colDark(boolean[] d, int w, int h, int x) {
+        int n = 0;
+        for (int y = 0; y < h; y++) if (d[y * w + x]) n++;
+        return n >= h * 0.88f;
     }
 
     private static int[] area;                                   // the picture area, kept steady between frames
