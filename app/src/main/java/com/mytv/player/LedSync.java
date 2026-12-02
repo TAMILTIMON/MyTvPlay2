@@ -23,7 +23,26 @@ final class LedSync {
     private LedSync() {
     }
 
-    static final String OFF = "off", MOVIE = "movie", SOUND = "sound", BOTH = "both";
+    static final String OFF = "off", MOVIE = "movie", SOUND = "sound", BOTH = "both", COLOR = "color";
+
+    /** The mode in words (Settings, LED strip screen). */
+    static String modeLabel() {
+        String m = mode();
+        return OFF.equals(m) ? T.t("Off") : MOVIE.equals(m) ? T.t("Movie colours") : SOUND.equals(m) ? T.t("Sound")
+                : COLOR.equals(m) ? T.t("Solid colour") : T.t("Movie + sound");
+    }
+
+    private static volatile int shown;
+
+    /** What the strip shows right now (ARGB, alpha = brightness; 0 = dark) — for the preview picture. */
+    static int shown() {
+        return LedStrip.connected() ? shown : 0;
+    }
+
+    /** The test buttons / colour picker set a colour: show it in the preview too. */
+    static void showing(int r, int g, int b, int level) {
+        shown = (Math.max(0, Math.min(255, level)) << 24) | (r << 16) | (g << 8) | b;
+    }
 
     static String mode() {
         return Store.getStr("led_mode", OFF);
@@ -43,6 +62,32 @@ final class LedSync {
 
     static int soundColor() {
         return Store.getInt("led_color", 0xFF8B5CF6);
+    }
+
+    /** ↔ Moving light: play a running effect when the action moves left / right. */
+    static boolean motionOn() {
+        return Store.getBool("led_motion", false);
+    }
+
+    /** The controller's built-in effect that runs to the right / left on the wall (0 = not chosen yet). */
+    static int fxRight() {
+        return Store.getInt("led_fx_right", 0);
+    }
+
+    static int fxLeft() {
+        return Store.getInt("led_fx_left", 0);
+    }
+
+    /** How long a running effect plays (ms). */
+    static int fxMs() {
+        return Store.getInt("led_fx_ms", 1500);
+    }
+
+    private static volatile long holdUntil;
+
+    /** The LED strip screen is trying effects: don't send colours for a while. */
+    static void hold(long ms) {
+        holdUntil = System.currentTimeMillis() + ms;
     }
 
     static boolean movieOn() {
@@ -116,6 +161,8 @@ final class LedSync {
         thread = null;
         h = null;
         LedSound.close();
+        LedMotion.reset();
+        fxUntil = 0;
         LedStrip.disconnect();
     }
 
@@ -125,7 +172,10 @@ final class LedSync {
     private static float curLevel;
     private static volatile int[] movieRgb;                    // latest movie colour
     private static volatile float movieLevel = 1f;             // how bright the scene is
-    private static long lastSample, lastSent;
+    private static long lastSample, lastSent, fxUntil, lastScreen;
+    private static volatile boolean playerShown;
+    private static boolean holding;
+    private static int fxDir;
     private static int sentR = -1, sentG, sentB, sentL;
 
     private static final Runnable tick = new Runnable() {
@@ -142,10 +192,43 @@ final class LedSync {
 
     private static void step() {
         long now = System.currentTimeMillis();
-        boolean movie = movieOn() && video.get() != null && video.get().isShown();
-        if (movie && now - lastSample > 120) {
+        View pv = video.get();
+        playerShown = pv != null && pv.isShown();
+        boolean screen = !playerShown && LedCapture.active() && movieRgb != null;   // protected video (black): keep the last colour
+        boolean movie = movieOn() && (playerShown || screen);
+        if (playerShown && (movieOn() || motionOn()) && now - lastSample > 120) {
             lastSample = now;
             sampleMovie();
+        }
+        // the LED strip screen is trying effects: leave the strip alone, then back to colours
+        if (now < holdUntil) {
+            holding = true;
+            status = "🧪 " + T.t("Trying effects…");
+            return;
+        }
+        if (holding) {
+            holding = false;
+            if (LedStrip.connected()) LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));
+            sentR = -1;
+        }
+        // ↔ moving light: the action went left / right → the strip runs that way for a moment
+        int dir = motionOn() ? LedMotion.poll(now) : LedMotion.NONE;
+        if (dir != LedMotion.NONE && fxUntil == 0 && LedStrip.connected()) {
+            int fx = dir == LedMotion.RIGHT ? fxRight() : fxLeft();
+            if (fx > 0) {
+                LedStrip.write(LedStrip.effect(fx));
+                fxUntil = now + fxMs();
+                fxDir = dir;
+            }
+        }
+        if (fxUntil != 0) {
+            if (now < fxUntil) {
+                status = (fxDir > 0 ? "➡ " : "⬅ ") + T.t("Moving light");
+                return;
+            }
+            fxUntil = 0;
+            if (LedStrip.connected()) LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));   // back to colours
+            sentR = -1;
         }
         int[] target;
         float level;
@@ -166,6 +249,7 @@ final class LedSync {
         boolean changed = Math.abs(r - sentR) + Math.abs(g - sentG) + Math.abs(b - sentB) > 3 || Math.abs(l - sentL) > 3;
         if ((changed || now - lastSent > 1500) && LedStrip.connected()) {
             LedStrip.sendColor(r, g, b, l);
+            showing(r, g, b, l);
             sentR = r;
             sentG = g;
             sentB = b;
@@ -173,8 +257,11 @@ final class LedSync {
             lastSent = now;
         }
         status = !LedStrip.connected() ? T.t("Waiting for the LED strip…")
-                : movie ? "🎬 " + T.t("Following the movie") + (soundOn() ? " + 🎵" : "")
-                : soundOn() ? (LedSound.available() ? "🎵 " + T.t("Following the sound") : "⚠ " + T.t("This TV doesn't share its sound"))
+                : movie ? (screen ? "📺 " + T.t("Following the screen") : "🎬 " + T.t("Following the movie"))
+                        + (soundOn() ? " + 🎵" : "") + (motionOn() ? " + ↔" : "")
+                : soundOn() ? (LedSound.hearing() ? "🎵 " + T.t("Following the sound") : "⚠ " + T.t("This TV doesn't share its sound"))
+                : COLOR.equals(mode()) ? "🎨 " + T.t("Solid colour")
+                : LedCapture.wanted() && !LedCapture.active() ? T.t("Screen follow is waiting for permission — open LED strip and allow it again")
                 : T.t("On — start a video in ZH Play to follow its colours");
     }
 
@@ -205,6 +292,19 @@ final class LedSync {
         int w = b.getWidth(), hh = b.getHeight();
         int[] px = new int[w * hh];
         b.getPixels(px, 0, w, 0, 0, w, hh);
+        long now = System.currentTimeMillis();
+        if (motionOn()) LedMotion.picture(px, w, hh, now);
+        float[] res = frameColor(px, w, hh);
+        if (res[3] >= 0) movieRgb = new int[]{(int) res[0], (int) res[1], (int) res[2]};
+        movieLevel = res[4];
+    }
+
+    /** 📺 A frame of the whole screen (screen follow) — used whenever ZH Play's own player isn't showing. */
+    static void screenFrame(int[] px, int w, int hh, long now) {
+        if (!running || playerShown) return;
+        lastScreen = now;
+        if (motionOn()) LedMotion.picture(px, w, hh, now);
+        if (!movieOn()) return;
         float[] res = frameColor(px, w, hh);
         if (res[3] >= 0) movieRgb = new int[]{(int) res[0], (int) res[1], (int) res[2]};
         movieLevel = res[4];

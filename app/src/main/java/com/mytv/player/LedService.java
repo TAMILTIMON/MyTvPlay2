@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
@@ -14,6 +15,15 @@ import android.os.IBinder;
 public class LedService extends Service {
     private static final String CH = "zh_led";
     private static final int ID = 4901;
+    static final String EXTRA_CODE = "cap_code", EXTRA_DATA = "cap_data";
+    private Notification note;
+
+    /** 📺 Screen follow: hands Android's screen permission to the service (which must be in front first). */
+    static void startCapture(Context c, int code, Intent data) {
+        Intent i = new Intent(c, LedService.class).putExtra(EXTRA_CODE, code).putExtra(EXTRA_DATA, data);
+        if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+        else c.startService(i);
+    }
 
     @Override
     public void onCreate() {
@@ -29,7 +39,7 @@ public class LedService extends Service {
         }
         PendingIntent open = PendingIntent.getActivity(this, 4902, new Intent(this, LedActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
-        Notification n = b.setSmallIcon(android.R.drawable.star_on)
+        Notification n = note = b.setSmallIcon(android.R.drawable.star_on)
                 .setContentTitle("💡 " + T.t("LED strip sync is on"))
                 .setContentText(T.t("Tap to change or switch it off"))
                 .setContentIntent(open)
@@ -50,12 +60,23 @@ public class LedService extends Service {
             return START_NOT_STICKY;
         }
         LedSync.start(this);
+        Intent data = intent == null ? null : intent.getParcelableExtra(EXTRA_DATA);
+        if (data != null) {
+            try {                                          // Android 10+: in front as a screen-capture service first
+                if (Build.VERSION.SDK_INT >= 29)
+                    startForeground(ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                LedCapture.start(this, intent.getIntExtra(EXTRA_CODE, 0), data);
+            } catch (Throwable ignored) {
+                // not allowed on this TV: colours keep following ZH Play's player
+            }
+        }
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
+        LedCapture.stop();
         LedSync.stop();
     }
 

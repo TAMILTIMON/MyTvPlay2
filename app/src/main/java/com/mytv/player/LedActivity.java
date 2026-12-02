@@ -5,14 +5,24 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.BlurMaskFilter;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -21,9 +31,14 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 💡 LED strip: find the BanlanX controller, test it, and choose how it follows the TV. */
+/**
+ * 💡 LED strip — one screen, laid out like the light makers' apps: the device card with a live picture
+ * of the TV and its glow, the feature list (screen follow, effects lab, moving light, brightness,
+ * smoothness), the mode tiles (Video · Music · Both · Colour) and, at the bottom, the controller
+ * (find / test). Works with a TV remote (every part can be focused) and with touch.
+ */
 public class LedActivity extends Activity {
-    private static final int REQ_BT = 4911, REQ_MIC = 4912;
+    private static final int REQ_BT = 4911, REQ_MIC = 4912, REQ_CAP = 4913, REQ_CAP_MIC = 4914;
 
     static void open(Context c) {
         Intent i = new Intent(c, LedActivity.class);
@@ -32,9 +47,17 @@ public class LedActivity extends Activity {
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private TextView statusLine, deviceLine;
-    private LinearLayout found, modes;
+    private ScrollView scroll;
+    private TextView nameLine, addrLine, statusLine, connLine, deviceLine, modeInfo;
+    private TextView screenVal, labVal, motionVal;
+    private ImageView powerBtn;
+    private FrameLayout powerHolder;
+    private GlowView glow;
+    private LinearLayout found, tiles, modePanel, labPanel, lenRow, controllerCard;
+    private View findBtn;
+    private TextView fxNumber, fxSaved;
     private String pendingMode;
+    private boolean screenShown;
 
     private int dp(float v) {
         return Ui.dp(this, v);
@@ -52,7 +75,7 @@ public class LedActivity extends Activity {
         TextView b = text(15, on ? Color.WHITE : Ui.TEXT, true);
         b.setText(s);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(16), dp(12), dp(16), dp(12));
+        b.setPadding(dp(16), dp(11), dp(16), dp(11));
         b.setBackground(on ? Ui.gradient(this, 22) : Ui.focusCard(this, 22));
         b.setFocusable(true);
         b.setClickable(true);
@@ -72,99 +95,223 @@ public class LedActivity extends Activity {
         r.addView(v, lp);
     }
 
-    private TextView label(String s) {
-        TextView t = text(13, Ui.DIM, true);
-        t.setText(s.toUpperCase(java.util.Locale.getDefault()));
-        t.setPadding(dp(2), dp(22), 0, dp(2));
-        return t;
+    private View wrap(View v) {
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(v);
+        return hs;
     }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(Ui.card(this, Ui.CARD, Ui.STROKE, 22));
+        c.setPadding(dp(14), dp(12), dp(14), dp(14));
+        return c;
+    }
+
+    private void addCard(LinearLayout body, View c) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(14), 0, 0);
+        body.addView(c, lp);
+    }
+
+    /** A coloured round badge with a white icon (like the light makers' apps). */
+    private View badge(String icon, int color, int size) {
+        ImageView iv = UiKit.icon(this, icon, Math.round(size * 0.55f), Color.WHITE);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(color);
+        iv.setBackground(g);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
+        return iv;
+    }
+
+    /** One line of the feature list: badge · title · value · ›  (focusable). */
+    private TextView listRow(LinearLayout parent, String icon, int color, String title, View.OnClickListener l) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(8), dp(10), dp(8), dp(10));
+        r.setBackground(Ui.listSelector(this));
+        r.setFocusable(true);
+        r.setClickable(true);
+        r.setOnClickListener(l);
+        r.addView(badge(icon, color, 30));
+        TextView t = text(16, Ui.TEXT, false);
+        t.setText(title);
+        t.setPadding(dp(12), 0, dp(8), 0);
+        r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView val = text(14, Ui.DIM, false);
+        val.setSingleLine(true);
+        val.setEllipsize(TextUtils.TruncateAt.END);
+        r.addView(val);
+        r.addView(UiKit.icon(this, "chevron-right", 18, Ui.DIM), new LinearLayout.LayoutParams(dp(24), dp(24)));
+        parent.addView(r, new LinearLayout.LayoutParams(-1, -2));
+        return val;
+    }
+
+    private void sliderRow(LinearLayout parent, String icon, int color, String title, String sliderIcon, int min, int max,
+                           int value, UiKit.PillSlider.Listener l) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(8), dp(6), dp(8), dp(6));
+        r.addView(badge(icon, color, 30));
+        TextView t = text(16, Ui.TEXT, false);
+        t.setText(title);
+        t.setPadding(dp(12), 0, dp(10), 0);
+        t.setMinWidth(dp(120));
+        r.addView(t);
+        UiKit.PillSlider s = new UiKit.PillSlider(this, sliderIcon, min, max, false);
+        s.setValue(value);
+        s.setListener(l);
+        r.addView(s, new LinearLayout.LayoutParams(0, dp(46), 1));
+        parent.addView(r, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    // ================================================================== the screen
 
     @Override
     protected void onCreate(Bundle b) {
         Ui.apply(this);
         super.onCreate(b);
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Ui.BG);
+        scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Ui.BG);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(20), dp(16), dp(20), dp(40));
+        body.setPadding(dp(16), dp(14), dp(16), dp(40));
 
+        // ── header:  ←   LED strip   ⚙
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(UiKit.darkButton(this, "arrow-left", 44, false, v -> finish()), new LinearLayout.LayoutParams(dp(44), dp(44)));
-        TextView t = text(24, Ui.TEXT, true);
+        head.addView(UiKit.darkButton(this, "arrow-left", 42, false, v -> finish()), new LinearLayout.LayoutParams(dp(42), dp(42)));
+        TextView t = text(21, Ui.TEXT, true);
         t.setText("💡  " + T.t("LED strip"));
-        t.setPadding(dp(14), 0, 0, 0);
-        head.addView(t);
+        t.setGravity(Gravity.CENTER);
+        head.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(UiKit.darkButton(this, "settings", 42, false, v -> goController()), new LinearLayout.LayoutParams(dp(42), dp(42)));
         body.addView(head);
 
-        deviceLine = text(15, Ui.TEXT, true);
-        deviceLine.setPadding(dp(2), dp(16), 0, 0);
-        body.addView(deviceLine);
-        statusLine = text(14, Ui.DIM, false);
-        statusLine.setPadding(dp(2), dp(4), 0, 0);
-        body.addView(statusLine);
+        // ── device card: name · power, live TV picture, connected
+        LinearLayout dev = card();
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout names = new LinearLayout(this);
+        names.setOrientation(LinearLayout.VERTICAL);
+        nameLine = text(16, Ui.TEXT, true);
+        nameLine.setSingleLine(true);
+        nameLine.setEllipsize(TextUtils.TruncateAt.END);
+        addrLine = text(12, Ui.DIM, false);
+        names.addView(nameLine);
+        names.addView(addrLine);
+        top.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+        powerHolder = new FrameLayout(this);
+        top.addView(powerHolder, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        dev.addView(top);
+
+        FrameLayout pic = new FrameLayout(this);
+        glow = new GlowView(this);
+        pic.addView(glow, new FrameLayout.LayoutParams(-1, -1));
+        View scr = UiKit.roundButton(this, "screen-share", 44, true, v -> toggleScreen());
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM | Gravity.END);
+        sp.setMargins(0, 0, dp(10), dp(30));
+        pic.addView(scr, sp);
+        connLine = text(12, Ui.DIM, false);
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        cp.setMargins(0, 0, dp(12), dp(8));
+        pic.addView(connLine, cp);
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, dp(Ui.isTv(this) ? 200 : 180));
+        pl.setMargins(0, dp(10), 0, 0);
+        dev.addView(pic, pl);
+        statusLine = text(13, Ui.DIM, false);
+        statusLine.setPadding(dp(2), dp(8), 0, 0);
+        dev.addView(statusLine);
+        addCard(body, dev);
+
+        // ── feature list
+        LinearLayout list = card();
+        list.setPadding(dp(6), dp(6), dp(6), dp(6));
+        screenVal = listRow(list, "screen-share", 0xFF10B981, T.t("Screen follow (any app)"), v -> toggleScreen());
+        labVal = listRow(list, "wand-sparkles", 0xFFEC4899, T.t("Effects lab"), v -> toggleLab());
+        labPanel = new LinearLayout(this);
+        labPanel.setOrientation(LinearLayout.VERTICAL);
+        labPanel.setPadding(dp(10), 0, dp(6), dp(8));
+        labPanel.setVisibility(View.GONE);
+        buildLab(labPanel);
+        list.addView(labPanel);
+        motionVal = listRow(list, "move", 0xFF22C55E, T.t("Moving light"), v -> toggleMotion());
+        sliderRow(list, "sun", 0xFFF59E0B, T.t("Brightness"), "sun", 5, 100, LedSync.brightness(),
+                (val, done) -> Store.putInt("led_bright", val));
+        sliderRow(list, "sliders-horizontal", 0xFF3B82F6, T.t("Smoothness"), "sliders-horizontal", 0, 100, LedSync.smoothness(),
+                (val, done) -> Store.putInt("led_smooth", val));
+        addCard(body, list);
+
+        // ── mode
+        LinearLayout mh = new LinearLayout(this);
+        mh.setGravity(Gravity.CENTER_VERTICAL);
+        mh.setPadding(dp(4), dp(20), 0, dp(4));
+        mh.addView(badge("layout-grid", 0xFF0EA5E9, 26));
+        TextView mt = text(16, Ui.TEXT, true);
+        mt.setText(T.t("Mode"));
+        mt.setPadding(dp(10), 0, 0, 0);
+        mh.addView(mt);
+        body.addView(mh);
+        tiles = new LinearLayout(this);
+        tiles.setPadding(0, dp(6), 0, 0);
+        body.addView(wrap(tiles));
+        modeInfo = text(13, Ui.DIM, false);
+        modeInfo.setPadding(dp(4), dp(10), 0, 0);
+        body.addView(modeInfo);
+        modePanel = card();
+        addCard(body, modePanel);
+
+        // ── controller
+        controllerCard = card();
+        LinearLayout ch = new LinearLayout(this);
+        ch.setGravity(Gravity.CENTER_VERTICAL);
+        ch.addView(badge("settings", 0xFF64748B, 26));
+        TextView ct = text(16, Ui.TEXT, true);
+        ct.setText(T.t("Controller"));
+        ct.setPadding(dp(10), 0, 0, 0);
+        ch.addView(ct);
+        controllerCard.addView(ch);
+        deviceLine = text(14, Ui.TEXT, false);
+        deviceLine.setPadding(dp(2), dp(10), 0, 0);
+        controllerCard.addView(deviceLine);
         TextView note = text(13, Ui.DIM, false);
         note.setText(T.t("Close the BanlanX app first — the controller takes one connection at a time."));
-        note.setPadding(dp(2), dp(8), 0, 0);
-        body.addView(note);
-
-        body.addView(label(T.t("Controller")));
+        note.setPadding(dp(2), dp(6), 0, 0);
+        controllerCard.addView(note);
         LinearLayout r0 = row();
-        add(r0, pill("🔍  " + T.t("Find my LED controller"), false, v -> find()));
-        body.addView(r0);
+        findBtn = pill("🔍  " + T.t("Find my LED controller"), false, v -> find());
+        add(r0, findBtn);
+        controllerCard.addView(r0);
         found = new LinearLayout(this);
         found.setOrientation(LinearLayout.VERTICAL);
-        body.addView(found);
-
-        body.addView(label(T.t("Test")));
+        controllerCard.addView(found);
+        TextView tl = text(13, Ui.DIM, true);
+        tl.setText(T.t("Test").toUpperCase(java.util.Locale.getDefault()));
+        tl.setPadding(dp(2), dp(16), 0, 0);
+        controllerCard.addView(tl);
         LinearLayout r1 = row();
         add(r1, pill("🔴 " + T.t("Red"), false, v -> test(255, 0, 0)));
         add(r1, pill("🟢 " + T.t("Green"), false, v -> test(0, 255, 0)));
         add(r1, pill("🔵 " + T.t("Blue"), false, v -> test(0, 0, 255)));
         add(r1, pill("⚪ " + T.t("White"), false, v -> test(255, 255, 255)));
         add(r1, pill("⏻ " + T.t("Off"), false, v -> {
-            if (ensureConnected()) LedStrip.write(LedStrip.power(false));
+            if (ensureConnected()) {
+                LedStrip.write(LedStrip.power(false));
+                LedSync.showing(0, 0, 0, 0);
+            }
         }));
-        body.addView(wrap(r1));
+        controllerCard.addView(wrap(r1));
+        addCard(body, controllerCard);
 
-        body.addView(label(T.t("Follow the TV")));
-        modes = row();
-        body.addView(wrap(modes));
-        drawModes();
-
-        body.addView(label(T.t("Brightness")));
-        UiKit.PillSlider br = new UiKit.PillSlider(this, "sun", 5, 100, false);
-        br.setValue(LedSync.brightness());
-        br.setListener((val, done) -> Store.putInt("led_bright", val));
-        body.addView(br, new LinearLayout.LayoutParams(-1, dp(50)));
-        body.addView(label(T.t("Smoothness (low = snappy, high = calm)")));
-        UiKit.PillSlider sm = new UiKit.PillSlider(this, "sliders-horizontal", 0, 100, false);
-        sm.setValue(LedSync.smoothness());
-        sm.setListener((val, done) -> Store.putInt("led_smooth", val));
-        body.addView(sm, new LinearLayout.LayoutParams(-1, dp(50)));
-        body.addView(label(T.t("Colour for sound mode")));
-        LinearLayout r2 = row();
-        add(r2, pill("🎨  " + T.t("Choose colour"), false, v -> ColorPick.pick(this, LedSync.soundColor(), c -> Store.putInt("led_color", c))));
-        body.addView(r2);
-
-        TextView how = text(13, Ui.DIM, false);
-        how.setText(T.t("🎬 Movie colours follow videos playing in ZH Play. 🎵 Sound works with any app on TVs that share their sound with apps."));
-        how.setPadding(dp(2), dp(20), 0, 0);
-        body.addView(how);
-
-        sv.addView(body);
-        setContentView(sv);
+        scroll.addView(body);
+        setContentView(scroll);
         LedStrip.onStatus((text, ok) -> refresh());
-        refresh();
+        redraw();
         main.postDelayed(ticker, 1000);
-    }
-
-    private View wrap(View v) {
-        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        hs.addView(v);
-        return hs;
+        if (LedSync.address().isEmpty()) main.postDelayed(this::goController, 400);   // first time: find it first
     }
 
     private final Runnable ticker = new Runnable() {
@@ -179,30 +326,164 @@ public class LedActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         main.removeCallbacksAndMessages(null);
+        if (glow != null) glow.stop();
         LedStrip.onStatus(null);
         LedStrip.stopScan(this);
+        LedSync.hold(0);                                       // effects tried here: back to colours
         if (LedSync.OFF.equals(LedSync.mode())) LedStrip.disconnect();   // only kept for testing while here
+    }
+
+    private void goController() {
+        scroll.post(() -> {
+            scroll.smoothScrollTo(0, controllerCard.getTop());
+            findBtn.requestFocus();
+        });
+    }
+
+    /** Everything that depends on the settings. */
+    private void redraw() {
+        boolean on = !LedSync.OFF.equals(LedSync.mode());
+        powerHolder.removeAllViews();
+        powerBtn = UiKit.roundButton(this, "power", 46, on, v -> power());
+        powerHolder.addView(powerBtn, new FrameLayout.LayoutParams(dp(46), dp(46)));
+        drawTiles();
+        drawModePanel();
+        drawLab();
+        motionVal.setText(T.t(LedSync.motionOn() ? "On" : "Off"));
+        refresh();
     }
 
     private void refresh() {
         String addr = LedSync.address();
+        nameLine.setText(addr.isEmpty() ? T.t("No controller yet") : Store.getStr("led_name", "LED controller"));
+        addrLine.setText(addr.isEmpty() ? T.t("Tap ⚙ to find it") : addr + "  ·  " + LedSync.modeLabel());
         deviceLine.setText(addr.isEmpty() ? T.t("No controller chosen yet")
                 : "💡 " + Store.getStr("led_name", "LED controller") + "  ·  " + addr);
-        String st = LedStrip.connected() ? "✓ " + T.t("Connected") : T.t("Not connected");
-        if (!LedSync.OFF.equals(LedSync.mode()) && !LedSync.status().isEmpty()) st += "  ·  " + LedSync.status();
+        boolean c = LedStrip.connected();
+        connLine.setText((c ? "● " : "○ ") + T.t(c ? "Connected" : "Not connected"));
+        connLine.setTextColor(c ? 0xFF34D399 : 0xFF94A3B8);
+        String st = LedSync.OFF.equals(LedSync.mode()) ? T.t("Off — press ⏻ to switch the lights on") : LedSync.status();
         statusLine.setText(st);
+        if (LedCapture.active() != screenShown) drawScreen();
+        else if (screenVal.getText().length() == 0) drawScreen();
     }
 
-    private void drawModes() {
-        modes.removeAllViews();
-        String[][] m = {{LedSync.OFF, "⏻ " + T.t("Off")}, {LedSync.MOVIE, "🎬 " + T.t("Movie colours")},
-                {LedSync.SOUND, "🎵 " + T.t("Sound")}, {LedSync.BOTH, "🎬 + 🎵 " + T.t("Both")}};
-        for (final String[] x : m) add(modes, pill(x[1], x[0].equals(LedSync.mode()), v -> setMode(x[0])));
+    // ================================================================== ⏻ power
+
+    private void power() {
+        if (LedSync.OFF.equals(LedSync.mode())) {
+            setMode(Store.getStr("led_last_mode", LedSync.MOVIE));
+        } else {
+            Store.putStr("led_last_mode", LedSync.mode());
+            if (LedStrip.connected()) LedStrip.write(LedStrip.power(false));   // dark first, then stop
+            LedSync.showing(0, 0, 0, 0);
+            main.postDelayed(() -> setMode(LedSync.OFF), 300);
+        }
+    }
+
+    // ================================================================== mode tiles
+
+    private void drawTiles() {
+        tiles.removeAllViews();
+        String[][] m = {{LedSync.MOVIE, "film", T.t("Video")}, {LedSync.SOUND, "audio-lines", T.t("Music")},
+                {LedSync.BOTH, "clapperboard", T.t("Video + Music")}, {LedSync.COLOR, "palette", T.t("Colour")}};
+        for (final String[] x : m) {
+            boolean on = x[0].equals(LedSync.mode());
+            LinearLayout t = new LinearLayout(this);
+            t.setOrientation(LinearLayout.VERTICAL);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(dp(8), dp(10), dp(8), dp(10));
+            t.setBackground(on ? Ui.gradient(this, 18) : Ui.focusCard(this, 18));
+            t.setFocusable(true);
+            t.setClickable(true);
+            t.setOnClickListener(v -> setMode(x[0]));
+            t.addView(UiKit.icon(this, x[1], 28, on ? Color.WHITE : Ui.TEXT), new LinearLayout.LayoutParams(dp(40), dp(40)));
+            TextView l = text(13, on ? Color.WHITE : Ui.TEXT, on);
+            l.setText(x[2]);
+            l.setGravity(Gravity.CENTER);
+            l.setPadding(0, dp(6), 0, 0);
+            t.addView(l);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(96), dp(96));
+            lp.setMargins(0, 0, dp(10), 0);
+            tiles.addView(t, lp);
+        }
+    }
+
+    private void drawModePanel() {
+        modePanel.removeAllViews();
+        String m = LedSync.mode();
+        boolean video = LedSync.MOVIE.equals(m) || LedSync.BOTH.equals(m);
+        boolean music = LedSync.SOUND.equals(m) || LedSync.BOTH.equals(m);
+        modeInfo.setText(LedSync.OFF.equals(m) ? T.t("Choose how the lights follow the TV")
+                : LedSync.MOVIE.equals(m) ? T.t("Change colour with the picture")
+                : LedSync.SOUND.equals(m) ? T.t("Change brightness with the sound rhythm")
+                : LedSync.BOTH.equals(m) ? T.t("Colour from the picture, pulsing with the sound")
+                : T.t("One steady colour"));
+        if (LedSync.OFF.equals(m)) {
+            modePanel.setVisibility(View.GONE);
+            return;
+        }
+        modePanel.setVisibility(View.VISIBLE);
+        if (video) {
+            TextView v = text(14, Ui.TEXT, false);
+            v.setText(LedCapture.active() ? "📺 " + T.t("Following the whole screen — every app")
+                    : "🎬 " + T.t("Following videos in ZH Play. Turn on Screen follow for every other app."));
+            modePanel.addView(v);
+            if (!LedCapture.active()) {
+                LinearLayout r = row();
+                add(r, pill("📺  " + T.t("Screen follow"), false, x -> toggleScreen()));
+                modePanel.addView(r);
+            }
+        }
+        if (music || LedSync.COLOR.equals(m)) {
+            TextView v = text(14, Ui.TEXT, false);
+            v.setText(LedSync.COLOR.equals(m) ? T.t("Colour") : T.t("Colour while music plays"));
+            v.setPadding(0, video ? dp(14) : 0, 0, 0);
+            modePanel.addView(v);
+            LinearLayout sw = row();
+            int cur = LedSync.soundColor();
+            int[] cols = {0xFFFF0000, 0xFFFF6A00, 0xFFFFC400, 0xFF22FF44, 0xFF00E5FF, 0xFF1E40FF, 0xFF8B5CF6, 0xFFFF2DAA, 0xFFFFFFFF};
+            for (final int col : cols) {
+                View dot = new View(this);
+                GradientDrawable g = new GradientDrawable();
+                g.setShape(GradientDrawable.OVAL);
+                g.setColor(col);
+                g.setStroke(dp((col | 0xFF000000) == (cur | 0xFF000000) ? 3 : 1), (col | 0xFF000000) == (cur | 0xFF000000) ? Ui.TEXT : 0x33FFFFFF);
+                android.graphics.drawable.StateListDrawable sl = new android.graphics.drawable.StateListDrawable();
+                GradientDrawable f = new GradientDrawable();
+                f.setShape(GradientDrawable.OVAL);
+                f.setColor(col);
+                f.setStroke(dp(3), Ui.ACCENT);
+                sl.addState(new int[]{android.R.attr.state_focused}, f);
+                sl.addState(new int[]{}, g);
+                dot.setBackground(sl);
+                dot.setFocusable(true);
+                dot.setClickable(true);
+                dot.setOnClickListener(x -> setColor(col));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(36), dp(36));
+                lp.setMargins(0, 0, dp(10), 0);
+                sw.addView(dot, lp);
+            }
+            add(sw, pill("🎨 " + T.t("Custom"), false, x -> ColorPick.pick(this, LedSync.soundColor(), this::setColor)));
+            modePanel.addView(wrap(sw));
+        }
+        if (music) {
+            TextView n = text(13, Ui.DIM, false);
+            n.setText(T.t("Hears the TV's sound (on TVs that share it, or with Screen follow on)."));
+            n.setPadding(0, dp(10), 0, 0);
+            modePanel.addView(n);
+        }
+    }
+
+    private void setColor(int c) {
+        Store.putInt("led_color", c);
+        drawModePanel();
     }
 
     private void setMode(String m) {
         if (!LedSync.OFF.equals(m) && LedSync.address().isEmpty()) {
             UiKit.makeToast(this, T.t("First find your LED controller"), Toast.LENGTH_LONG).show();
+            goController();
             return;
         }
         boolean sound = LedSync.SOUND.equals(m) || LedSync.BOTH.equals(m);
@@ -217,12 +498,193 @@ public class LedActivity extends Activity {
             return;
         }
         Store.putStr("led_mode", m);
+        if (!LedSync.OFF.equals(m) && LedStrip.connected()) {
+            LedStrip.write(LedStrip.power(true));             // switched off with ⏻ before: light again
+            LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));
+        }
         LedSync.settingsChanged(this);
-        drawModes();
-        refresh();
+        redraw();
     }
 
-    // ------------------------------------------------------------------ finding / testing
+    // ================================================================== 📺 screen follow
+
+    private void drawScreen() {
+        boolean on = screenShown = LedCapture.active();
+        screenVal.setText(on ? "✓ " + T.t("On") : LedCapture.wanted() ? T.t("Allow again") : T.t("Off"));
+        screenVal.setTextColor(on ? 0xFF34D399 : LedCapture.wanted() ? 0xFFF59E0B : Ui.DIM);
+        if (modePanel != null) drawModePanel();
+    }
+
+    private void toggleScreen() {
+        if (LedCapture.active()) {
+            Store.putBool("led_screen", false);
+            LedCapture.stop();
+            drawScreen();
+            UiKit.makeToast(this, T.t("Screen follow is off"), Toast.LENGTH_SHORT).show();
+        } else askScreen();
+    }
+
+    private void askScreen() {
+        if (Build.VERSION.SDK_INT < 21) {
+            UiKit.makeToast(this, T.t("This Android is too old for screen follow"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (LedSync.address().isEmpty()) {
+            UiKit.makeToast(this, T.t("First find your LED controller"), Toast.LENGTH_LONG).show();
+            goController();
+            return;
+        }
+        if (!btAllowed()) {
+            askBt();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 29 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_CAP_MIC);   // for the stereo sound
+            return;
+        }
+        launchCapture();
+    }
+
+    private void launchCapture() {
+        try {
+            android.media.projection.MediaProjectionManager mpm =
+                    (android.media.projection.MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+            startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAP);
+        } catch (Throwable t) {
+            UiKit.makeToast(this, "⚠ " + T.t("This TV doesn't allow screen capture"), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int code, int res, Intent data) {
+        super.onActivityResult(code, res, data);
+        if (code != REQ_CAP) return;
+        if (res != RESULT_OK || data == null) {
+            UiKit.makeToast(this, T.t("Screen follow needs that permission"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Store.putBool("led_screen", true);
+        if (LedSync.OFF.equals(LedSync.mode())) Store.putStr("led_mode", LedSync.MOVIE);   // following the screen = video colours
+        LedService.startCapture(this, res, data);
+        UiKit.makeToast(this, "📺 " + T.t("The lights now follow the whole screen"), Toast.LENGTH_LONG).show();
+        main.postDelayed(this::redraw, 800);
+    }
+
+    // ================================================================== 🧪 effects lab / ↔ moving light
+
+    private void toggleLab() {
+        boolean show = labPanel.getVisibility() != View.VISIBLE;
+        labPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) labPanel.post(() -> {
+            View first = labPanel.findFocus();
+            if (first == null && labPanel.getChildCount() > 1) labPanel.getChildAt(1).requestFocus();
+        });
+    }
+
+    private void buildLab(LinearLayout p) {
+        TextView mn = text(13, Ui.DIM, false);
+        mn.setText(T.t("Your controller has built-in running effects. Step through them, watch the wall, and mark one that runs to the RIGHT and one that runs to the LEFT. Then, when a sword, a car or a sound moves across the screen, the light runs the same way."));
+        mn.setPadding(dp(2), dp(4), 0, dp(4));
+        p.addView(mn);
+        LinearLayout ex = row();
+        ex.setGravity(Gravity.CENTER_VERTICAL);
+        add(ex, pill("⏪ 10", false, v -> tryFx(fxTry() - 10)));
+        add(ex, pill("◀", false, v -> tryFx(fxTry() - 1)));
+        fxNumber = text(19, Ui.TEXT, true);
+        fxNumber.setPadding(dp(6), 0, dp(6), 0);
+        add(ex, fxNumber);
+        add(ex, pill("▶", false, v -> tryFx(fxTry() + 1)));
+        add(ex, pill("10 ⏩", false, v -> tryFx(fxTry() + 10)));
+        add(ex, pill("🔁 " + T.t("Play again"), false, v -> tryFx(fxTry())));
+        p.addView(wrap(ex));
+        LinearLayout mk = row();
+        add(mk, pill("➡  " + T.t("This one runs RIGHT"), false, v -> mark("led_fx_right")));
+        add(mk, pill("⬅  " + T.t("This one runs LEFT"), false, v -> mark("led_fx_left")));
+        p.addView(wrap(mk));
+        fxSaved = text(14, Ui.TEXT, false);
+        fxSaved.setPadding(dp(2), dp(10), 0, 0);
+        p.addView(fxSaved);
+        LinearLayout ts = row();
+        add(ts, pill("🧪 " + T.t("Test") + " ➡", false, v -> testFx(LedSync.fxRight())));
+        add(ts, pill("🧪 " + T.t("Test") + " ⬅", false, v -> testFx(LedSync.fxLeft())));
+        p.addView(wrap(ts));
+        TextView ll = text(13, Ui.DIM, true);
+        ll.setText(T.t("How long the light runs"));
+        ll.setPadding(dp(2), dp(12), 0, 0);
+        p.addView(ll);
+        lenRow = row();
+        p.addView(wrap(lenRow));
+    }
+
+    private void drawLab() {
+        fxNumber.setText(T.t("Effect") + " " + fxTry());
+        int r = LedSync.fxRight(), l = LedSync.fxLeft();
+        fxSaved.setText("➡ " + T.t("Right") + ": " + (r > 0 ? T.t("effect") + " " + r : "—")
+                + "     ⬅ " + T.t("Left") + ": " + (l > 0 ? T.t("effect") + " " + l : "—"));
+        labVal.setText(r > 0 || l > 0 ? "➡ " + (r > 0 ? r : "—") + "  ⬅ " + (l > 0 ? l : "—") : T.t("Set up"));
+        lenRow.removeAllViews();
+        int[][] lens = {{900, 0}, {1500, 1}, {2500, 2}};
+        String[] names = {T.t("Short"), T.t("Medium"), T.t("Long")};
+        for (final int[] x : lens)
+            add(lenRow, pill("⏱ " + names[x[1]], LedSync.fxMs() == x[0], v -> {
+                Store.putInt("led_fx_ms", x[0]);
+                drawLab();
+            }));
+    }
+
+    private void toggleMotion() {
+        if (!LedSync.motionOn()) {
+            if (LedSync.fxRight() <= 0 && LedSync.fxLeft() <= 0) {
+                UiKit.makeToast(this, T.t("First mark a RIGHT and a LEFT effect in Effects lab"), Toast.LENGTH_LONG).show();
+                if (labPanel.getVisibility() != View.VISIBLE) toggleLab();
+                return;
+            }
+            if (LedSync.OFF.equals(LedSync.mode())) {
+                setMode(LedSync.MOVIE);
+                if (LedSync.OFF.equals(LedSync.mode())) return;   // waiting for a permission
+            }
+            Store.putBool("led_motion", true);
+        } else Store.putBool("led_motion", false);
+        redraw();
+    }
+
+    private int fxTry() {
+        return Store.getInt("led_fx_try", 1);
+    }
+
+    private void tryFx(int n) {
+        if (n < 1) n = 250;
+        if (n > 250) n = 1;
+        Store.putInt("led_fx_try", n);
+        fxNumber.setText(T.t("Effect") + " " + n);
+        if (!ensureConnected()) return;
+        LedSync.hold(30000);                                   // the sync leaves the strip alone meanwhile
+        LedStrip.write(LedStrip.power(true));
+        LedStrip.write(LedStrip.effect(n));
+    }
+
+    private void mark(String key) {
+        Store.putInt(key, fxTry());
+        UiKit.makeToast(this, "✓ " + T.t("Saved effect") + " " + fxTry(), Toast.LENGTH_SHORT).show();
+        drawLab();
+    }
+
+    private void testFx(int fx) {
+        if (fx <= 0) {
+            UiKit.makeToast(this, T.t("Mark an effect for that side first"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!ensureConnected()) return;
+        LedSync.hold(LedSync.fxMs() + 300);
+        LedStrip.write(LedStrip.power(true));
+        LedStrip.write(LedStrip.effect(fx));
+        main.postDelayed(() -> {
+            LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));       // back to a plain colour
+            LedStrip.sendColor(255, 255, 255, Math.round(255 * LedSync.brightness() / 100f));
+        }, LedSync.fxMs());
+    }
+
+    // ================================================================== permissions
 
     private boolean btAllowed() {
         if (Build.VERSION.SDK_INT >= 31)
@@ -243,6 +705,10 @@ public class LedActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
+        if (code == REQ_CAP_MIC) {                              // no microphone permission: picture only
+            launchCapture();
+            return;
+        }
         boolean ok = res.length > 0;
         for (int r : res) ok &= r == PackageManager.PERMISSION_GRANTED;
         if (!ok) {
@@ -257,6 +723,8 @@ public class LedActivity extends Activity {
             find();
         }
     }
+
+    // ================================================================== finding / testing
 
     private void find() {
         if (!btAllowed()) {
@@ -295,12 +763,13 @@ public class LedActivity extends Activity {
         UiKit.makeToast(this, "💡 " + T.t("Connecting… then try the test colours"), Toast.LENGTH_LONG).show();
         found.removeAllViews();
         LedSync.settingsChanged(this);
-        refresh();
+        redraw();
     }
 
     private boolean ensureConnected() {
         if (LedSync.address().isEmpty()) {
             UiKit.makeToast(this, T.t("First find your LED controller"), Toast.LENGTH_LONG).show();
+            goController();
             return false;
         }
         if (!LedStrip.connected()) {
@@ -313,8 +782,117 @@ public class LedActivity extends Activity {
 
     private void test(int r, int g, int b) {
         if (!ensureConnected()) return;
+        int l = Math.round(255 * LedSync.brightness() / 100f);
         LedStrip.write(LedStrip.power(true));
         LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));
-        LedStrip.sendColor(r, g, b, Math.round(255 * LedSync.brightness() / 100f));
+        LedStrip.sendColor(r, g, b, l);
+        LedSync.showing(r, g, b, l);
+    }
+
+    // ================================================================== the live picture
+
+    /**
+     * A dark wall with the TV on it and the strip's glow behind — in the colour the strip shows right now
+     * (updated ~12 times a second; a soft wave runs along when the moving light plays).
+     */
+    static final class GlowView extends View {
+        private final Paint glowP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint tvP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint screenP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ledP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint wallP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF r = new RectF();
+        private float cr, cg, cb, ca;                         // shown colour, eased
+        private boolean live = true;
+        private final Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                if (!live) return;
+                invalidate();
+                postDelayed(this, 80);
+            }
+        };
+
+        GlowView(Context c) {
+            super(c);
+            setLayerType(LAYER_TYPE_SOFTWARE, null);             // the blur needs it
+            tvP.setColor(0xFF0B0B10);
+            tvP.setStyle(Paint.Style.STROKE);
+            ledP.setStyle(Paint.Style.FILL);
+            post(tick);
+        }
+
+        void stop() {
+            live = false;
+            removeCallbacks(tick);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), d = getResources().getDisplayMetrics().density;
+            if (w <= 0 || h <= 0) return;
+            int s = LedSync.shown();
+            float tr = (s >> 16) & 255, tg = (s >> 8) & 255, tb = s & 255, ta = ((s >>> 24) & 255) / 255f;
+            cr += (tr - cr) * 0.35f;
+            cg += (tg - cg) * 0.35f;
+            cb += (tb - cb) * 0.35f;
+            ca += (ta - ca) * 0.35f;
+            int col = Color.rgb(Math.round(cr), Math.round(cg), Math.round(cb));
+            // wall
+            r.set(0, 0, w, h);
+            wallP.setShader(new LinearGradient(0, 0, 0, h, 0xFF15131C, 0xFF0A090F, Shader.TileMode.CLAMP));
+            c.drawRoundRect(r, 16 * d, 16 * d, wallP);
+            // the TV
+            float tw = Math.min(w * 0.56f, h * 0.62f * 16 / 9f), th = tw * 9 / 16f;
+            float l = (w - tw) / 2, t = (h - th) / 2 - 6 * d;
+            r.set(l, t, l + tw, t + th);
+            // glow behind it
+            if (ca > 0.02f) {
+                glowP.setColor(col);
+                glowP.setAlpha(Math.round(200 * Math.min(1f, 0.25f + ca)));
+                glowP.setMaskFilter(new BlurMaskFilter(26 * d, BlurMaskFilter.Blur.NORMAL));
+                c.drawRoundRect(new RectF(l - 14 * d, t - 14 * d, l + tw + 14 * d, t + th + 14 * d), 18 * d, 18 * d, glowP);
+            }
+            // screen
+            screenP.setShader(new LinearGradient(l, t, l + tw, t + th, 0xFF1B1830, 0xFF06060A, Shader.TileMode.CLAMP));
+            c.drawRoundRect(r, 5 * d, 5 * d, screenP);
+            tvP.setStrokeWidth(3 * d);
+            c.drawRoundRect(r, 5 * d, 5 * d, tvP);
+            // the LEDs along the back edge (a soft wave while the moving light plays)
+            String st = LedSync.status();
+            int dir = st.startsWith("➡") ? 1 : st.startsWith("⬅") ? -1 : 0;
+            long now = System.currentTimeMillis();
+            int n = 22;
+            for (int i = 0; i < n; i++) {
+                float f = i / (float) (n - 1);
+                float a = ca > 0.02f ? Math.min(1f, 0.35f + ca) : 0.12f;
+                if (dir != 0) {
+                    float wave = (float) ((Math.sin((f * 6 - dir * now / 160.0)) + 1) / 2);
+                    a *= 0.25f + 0.75f * wave;
+                }
+                ledP.setColor(ca > 0.02f ? col : 0xFF3A3A48);
+                ledP.setAlpha(Math.round(255 * a));
+                float x = l + 6 * d + f * (tw - 12 * d);
+                c.drawCircle(x, t - 5 * d, 2.2f * d, ledP);
+                c.drawCircle(x, t + th + 5 * d, 2.2f * d, ledP);
+            }
+            for (int i = 0; i < 9; i++) {
+                float f = i / 8f;
+                float y = t + 6 * d + f * (th - 12 * d);
+                ledP.setColor(ca > 0.02f ? col : 0xFF3A3A48);
+                float a = ca > 0.02f ? Math.min(1f, 0.35f + ca) : 0.12f;
+                if (dir != 0) {
+                    float wl = (float) ((Math.sin((0 - dir * now / 160.0)) + 1) / 2), wr = (float) ((Math.sin((6 - dir * now / 160.0)) + 1) / 2);
+                    ledP.setAlpha(Math.round(255 * a * (0.25f + 0.75f * wl)));
+                    c.drawCircle(l - 5 * d, y, 2.2f * d, ledP);
+                    ledP.setAlpha(Math.round(255 * a * (0.25f + 0.75f * wr)));
+                    c.drawCircle(l + tw + 5 * d, y, 2.2f * d, ledP);
+                } else {
+                    ledP.setAlpha(Math.round(255 * a));
+                    c.drawCircle(l - 5 * d, y, 2.2f * d, ledP);
+                    c.drawCircle(l + tw + 5 * d, y, 2.2f * d, ledP);
+                }
+            }
+        }
     }
 }

@@ -52,9 +52,26 @@ final class LedSound {
         return ok;
     }
 
+    private static volatile float fed = -1;
+    private static volatile long fedAt;
+
+    /** The TV's loudness from screen-follow's stereo sound (used when the visualizer can't hear the TV). */
+    static void feed(float level, long now) {
+        fed = level;
+        fedAt = now;
+    }
+
+    /** Sound is reaching ZH Play (visualizer or screen-follow). */
+    static boolean hearing() {
+        return ok || System.currentTimeMillis() - fedAt < 2000;
+    }
+
     /** 0.15 (quiet) … 1 (loud, on the beat). 1 when the sound can't be heard (then it doesn't dim). */
     static float intensity() {
-        if (vis == null) return 1f;
+        if (vis == null) {
+            if (fed >= 0 && System.currentTimeMillis() - fedAt < 500) return next(fed);
+            return 1f;
+        }
         try {
             if (vis.getWaveForm(buf) != Visualizer.SUCCESS) return 1f;
         } catch (Throwable t) {
