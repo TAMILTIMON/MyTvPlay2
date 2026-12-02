@@ -246,10 +246,9 @@ final class LedSync {
     private static long lastSample, lastSent, fxUntil, lastScreen;
     private static volatile boolean playerShown, playerUsable;
     private static volatile long lastPlayerGood;
-    private static int sentBright = -1;
+    private static volatile long lastScreenGood;
     static volatile int[] seen, seenArea;                       // the last picture used + where the movie is (preview)
     static volatile int seenW, seenH;
-    private static boolean wasConnected;
     private static boolean holding;
     private static int fxDir;
     private static int sentR = -1, sentG, sentB, sentL;
@@ -272,7 +271,8 @@ final class LedSync {
         playerShown = pv != null && pv.isShown() && pv.getWindowVisibility() == View.VISIBLE;
         // some TVs (Mi TV…) draw the video on a hidden layer: ZH Play then reads only black → use the camera / screen
         playerUsable = playerShown && now - lastPlayerGood < 2500;
-        boolean camera = !playerUsable && LedCamera.active() && movieRgb != null;
+        boolean camera = !playerUsable && LedCamera.active() && movieRgb != null
+                && !(LedCapture.active() && now - lastScreenGood < 2000);
         boolean screen = !playerUsable && (LedCapture.active() || camera) && movieRgb != null;   // protected video (black): keep the last colour
         boolean movie = movieOn() && (playerUsable || screen);
         boolean blind = movieOn() && playerShown && !playerUsable && !screen;
@@ -354,15 +354,6 @@ final class LedSync {
         for (int i = 0; i < 3; i++) cur[i] += (target[i] - cur[i]) * k;
         curLevel += (level - curLevel) * (instant ? 1f : soundOn() ? Math.max(k, 0.6f) : k);
         int r = Math.round(cur[0]), g = Math.round(cur[1]), b = Math.round(cur[2]);
-        boolean conn = LedStrip.connected();
-        if (conn && !wasConnected) sentBright = -1;              // (re)connected: tell it everything again
-        wasConnected = conn;
-        int bright = brightness();
-        if (conn && bright != sentBright) {                      // the controller's own brightness = the slider
-            LedStrip.write(LedStrip.brightness(Math.round(255 * bright / 100f)));
-            sentBright = bright;
-            sentL = -99;
-        }
         int l = Math.round(255 * brightness() / 100f * Math.max(0.02f, Math.min(1f, curLevel)));
         boolean changed = Math.abs(r - sentR) + Math.abs(g - sentG) + Math.abs(b - sentB) > 3 || Math.abs(l - sentL) > 3;
         if ((changed || now - lastSent > 1500) && LedStrip.connected()) {
@@ -449,11 +440,13 @@ final class LedSync {
 
     /** A frame from the camera looking at the TV — used whenever ZH Play's own player isn't showing. */
     static void cameraFrame(int[] px, int w, int hh, long now) {
+        if (LedCapture.active() && now - lastScreenGood < 2000) return;   // screen follow sees the picture: it wins
         outside(px, w, hh, now);
     }
 
     static void screenFrame(int[] px, int w, int hh, long now) {
-        if (LedCamera.active()) return;                         // the camera sees the real screen: it wins
+        if (!hasPicture(px)) return;                            // black (protected / hidden video): the camera may help
+        lastScreenGood = now;
         outside(px, w, hh, now);
     }
 
