@@ -67,6 +67,9 @@ abstract class LedCtl {
 
     abstract String lastMode();
 
+    /** Pure (exact colours, fastest) or cinematic (+ effects, mood, moving light). */
+    abstract boolean cinematic();
+
     /** "auto", "16:9", "1.85", "2.0", "2.39", "4:3" or "custom". */
     abstract String areaMode();
 
@@ -224,6 +227,10 @@ abstract class LedCtl {
 
         String lastMode() {
             return Store.getStr("led_last_mode", LedSync.MOVIE);
+        }
+
+        boolean cinematic() {
+            return LedSync.cinematic();
         }
 
         String areaMode() {
@@ -542,6 +549,10 @@ abstract class LedCtl {
             return L.optString("last", LedSync.MOVIE);
         }
 
+        boolean cinematic() {
+            return "cinema".equals(L.optString("style", "pure"));
+        }
+
         String areaMode() {
             return L.optString("area", LedSync.AUTO_AREA);
         }
@@ -655,6 +666,7 @@ abstract class LedCtl {
             JSON_KEYS.put("led_fx_try", "fxTry");
             JSON_KEYS.put("led_screen", "screenWanted");
             JSON_KEYS.put("led_area", "area");
+            JSON_KEYS.put("led_style", "style");
             JSON_KEYS.put("led_area_custom", "areaCustom");
         }
     }

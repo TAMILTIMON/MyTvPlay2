@@ -64,7 +64,8 @@ public class LedActivity extends Activity {
     private LinearLayout scenesPanel, moodPanel, camPanel;
     private TextView camVal, camStatus;
     private ImageView camPreview, seenView;
-    private TextView seenLabel, areaVal;
+    private TextView seenLabel, areaVal, styleVal;
+    private LinearLayout stylePanel;
     private LinearLayout areaPanel;
     private AreaView areaView;
     private ImageView powerBtn;
@@ -283,6 +284,16 @@ public class LedActivity extends Activity {
         // ── feature list
         LinearLayout list = card();
         list.setPadding(dp(6), dp(6), dp(6), dp(6));
+        styleVal = listRow(list, "zap", 0xFF6366F1, T.t("Sync style"), v -> {
+            boolean show = stylePanel.getVisibility() != View.VISIBLE;
+            stylePanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) drawStyle();
+        });
+        stylePanel = new LinearLayout(this);
+        stylePanel.setOrientation(LinearLayout.VERTICAL);
+        stylePanel.setPadding(dp(10), 0, dp(6), dp(8));
+        stylePanel.setVisibility(View.GONE);
+        list.addView(stylePanel);
         screenVal = listRow(list, "screen-share", 0xFF10B981, T.t("Screen follow (any app)"), v -> toggleScreen());
         labVal = listRow(list, "wand-sparkles", 0xFFEC4899, T.t("Effects lab"), v -> toggleLab());
         labPanel = new LinearLayout(this);
@@ -466,6 +477,8 @@ public class LedActivity extends Activity {
         drawScenes();
         drawMood();
         areaVal.setText(areaName(C.areaMode()));
+        styleVal.setText(C.cinematic() ? T.t("Cinematic") : T.t("Pure (exact colours)"));
+        if (stylePanel.getVisibility() == View.VISIBLE) drawStyle();
         camVal.setText(C.cameraActive() ? T.t("On") : C.cameraWanted() ? T.t("Waiting") : T.t("Off"));
         refresh();
     }
@@ -512,6 +525,36 @@ public class LedActivity extends Activity {
             seenView.setImageBitmap(b);
         } catch (Throwable ignored) {
         }
+    }
+
+    // ================================================================== sync style
+
+    /** Movie effects / mood / moving light switched on: they need the cinematic style. */
+    private void cinema() {
+        if (!C.cinematic()) {
+            C.set("led_style", "cinema");
+            UiKit.makeToast(this, T.t("Sync style: Cinematic (colours + effects)"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void drawStyle() {
+        stylePanel.removeAllViews();
+        boolean cin = C.cinematic();
+        LinearLayout r = row();
+        add(r, pill("zap", T.t("Pure (exact colours)"), !cin, v -> {
+            C.set("led_style", "pure");
+            redraw();
+        }));
+        add(r, pill("clapperboard", T.t("Cinematic"), cin, v -> {
+            C.set("led_style", "cinema");
+            redraw();
+        }));
+        stylePanel.addView(wrap(r));
+        TextView n = text(13, Ui.DIM, false);
+        n.setText(cin ? T.t("Cinematic: the movie's colours plus movie effects, mood and moving light (as switched on below). A little more work for the TV.")
+                : T.t("Pure: the strip shows exactly the movie's colours, instantly — no mood, no effects, nothing in between. Best colour match and the quickest reaction."));
+        n.setPadding(dp(2), dp(6), 0, dp(4));
+        stylePanel.addView(n);
     }
 
     // ================================================================== picture area (black bars)
@@ -858,7 +901,9 @@ public class LedActivity extends Activity {
         scenesPanel.addView(n);
         LinearLayout m = row();
         add(m, pill("clapperboard", T.t("Movie effects") + ": " + T.t(C.scenesOn() ? "On" : "Off"), C.scenesOn(), v -> {
-            C.set("led_scenes", !C.scenesOn());
+            boolean turnOn = !C.scenesOn();
+            if (turnOn) cinema();
+            C.set("led_scenes", turnOn);
             drawScenes();
         }));
         scenesPanel.addView(m);
@@ -912,6 +957,7 @@ public class LedActivity extends Activity {
             boolean on = id == pick;
             LinearLayout r = row();
             TextView b = pill((String) x[1], T.t((String) x[2]), on, v -> {
+                if (id != LedSync.MOOD_OFF) cinema();
                 C.moodPick(id);
                 drawMood();
                 View again = moodPanel.findViewWithTag("mood" + id);
@@ -1090,6 +1136,7 @@ public class LedActivity extends Activity {
                 setMode(LedSync.MOVIE);
                 if (LedSync.OFF.equals(C.mode())) return;   // waiting for a permission
             }
+            cinema();
             C.set("led_motion", true);
         } else C.set("led_motion", false);
         redraw();

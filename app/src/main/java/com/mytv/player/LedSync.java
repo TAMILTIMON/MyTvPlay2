@@ -66,7 +66,16 @@ final class LedSync {
 
     /** ↔ Moving light: play a running effect when the action moves left / right. */
     static boolean motionOn() {
-        return Store.getBool("led_motion", false);
+        return cinematic() && Store.getBool("led_motion", false);
+    }
+
+    /**
+     * Sync style. "pure" (the default): the strip shows exactly the movie's colours, as fast as possible —
+     * no mood tint, no movie effects, no moving light (nothing extra to work out, so no delay).
+     * "cinema": colours + movie effects + mood + moving light.
+     */
+    static boolean cinematic() {
+        return "cinema".equals(Store.getStr("led_style", "pure"));
     }
 
     /** The controller's built-in effect that runs to the right / left on the wall (0 = not chosen yet). */
@@ -85,7 +94,7 @@ final class LedSync {
 
     /** 🎬 Movie effects (lightning, fire, police lights, heartbeat, breathing, strobe). */
     static boolean scenesOn() {
-        return Store.getBool("led_scenes", true);
+        return cinematic() && Store.getBool("led_scenes", true);
     }
 
     static boolean sceneOn(String key, boolean def) {
@@ -115,7 +124,7 @@ final class LedSync {
 
     /** The movie's mood tints the glow (action, horror, romantic, happy, sad, mystery, calm). */
     static boolean moodOn() {
-        return moodPick() != MOOD_OFF;
+        return cinematic() && moodPick() != MOOD_OFF;
     }
 
     static final int MOOD_OFF = -2;
@@ -496,9 +505,8 @@ final class LedSync {
                 float lum = (0.299f * r + 0.587f * g + 0.114f * b) / 255f;
                 lumAll += lum;
                 if (lum < 0.06f) continue;                          // very dark: no colour
-                rgbToHsv(p, hsv);
                 float d = Math.min(Math.min(x - x0, x1 - 1 - x), Math.min(y - y0, y1 - 1 - y)) / Math.max(1f, half);
-                float wt = (1f + 2f * (1f - Math.min(1f, d))) * (0.25f + 1.5f * hsv[1]);   // colour beats grey
+                float wt = 1f + 2f * (1f - Math.min(1f, d));           // the picture's edges count most (next to the strip)
                 sr += r * wt;
                 sg += g * wt;
                 sb += b * wt;
@@ -710,6 +718,7 @@ final class LedSync {
         org.json.JSONObject o = new org.json.JSONObject();
         try {
             o.put("area", areaMode());
+            o.put("style", cinematic() ? "cinema" : "pure");
             o.put("areaCustom", areaCustom());
             float[] sa = seenAreaPct();
             if (sa != null) o.put("seenArea", sa[0] + "," + sa[1] + "," + sa[2] + "," + sa[3]);
@@ -829,7 +838,7 @@ final class LedSync {
                 if (eq <= 0) return T.t("Unknown LED setting");
                 String k = v.substring(0, eq), val = v.substring(eq + 1);
                 if (!k.startsWith("led_") || k.equals("led_addr") || k.equals("led_name")) return T.t("Unknown LED setting");
-                if (k.equals("led_area") || k.equals("led_area_custom")) {     // text settings
+                if (k.equals("led_area") || k.equals("led_area_custom") || k.equals("led_style")) {     // text settings
                     Store.putStr(k, val);
                     return "";
                 }
