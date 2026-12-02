@@ -391,15 +391,26 @@ final class LedSync {
         int w = b.getWidth(), hh = b.getHeight();
         int[] px = new int[w * hh];
         b.getPixels(px, 0, w, 0, 0, w, hh);
-        long now = System.currentTimeMillis();
-        if (motionOn()) LedMotion.picture(px, w, hh, now);
-        if (scenesOn() || moodOn()) LedScenes.frame(px, w, hh, now);
-        float[] res = frameColor(px, w, hh);
+        use(px, w, hh, System.currentTimeMillis(), true);
+    }
+
+    /** Black bars cut off first, then colour, movie effects, mood and movement from the real picture. */
+    private static void use(int[] px, int w, int hh, long now, boolean colour) {
+        int[] a = steadyArea(px, w, hh);
+        int cw = Math.max(1, a[2] - a[0]), ch = Math.max(1, a[3] - a[1]);
+        int[] cp = px;
+        if (cw != w || ch != hh) {
+            cp = new int[cw * ch];
+            for (int y = 0; y < ch; y++) System.arraycopy(px, (y + a[1]) * w + a[0], cp, y * cw, cw);
+        }
+        if (motionOn()) LedMotion.picture(cp, cw, ch, now);
+        if (!colour) return;
+        if (scenesOn() || moodOn()) LedScenes.frame(cp, cw, ch, now);
+        float[] res = frameColor(cp, cw, ch);
         if (res[3] >= 0) movieRgb = new int[]{(int) res[0], (int) res[1], (int) res[2]};
         movieLevel = res[4];
     }
 
-    /** 📺 A frame of the whole screen (screen follow) — used whenever ZH Play's own player isn't showing. */
     /** A frame from the camera looking at the TV — used whenever ZH Play's own player isn't showing. */
     static void cameraFrame(int[] px, int w, int hh, long now) {
         outside(px, w, hh, now);
@@ -413,12 +424,7 @@ final class LedSync {
     private static void outside(int[] px, int w, int hh, long now) {
         if (!running || playerShown) return;
         lastScreen = now;
-        if (motionOn()) LedMotion.picture(px, w, hh, now);
-        if (!movieOn()) return;
-        if (scenesOn() || moodOn()) LedScenes.frame(px, w, hh, now);
-        float[] res = frameColor(px, w, hh);
-        if (res[3] >= 0) movieRgb = new int[]{(int) res[0], (int) res[1], (int) res[2]};
-        movieLevel = res[4];
+        use(px, w, hh, now, movieOn());
     }
 
     /** The view the video is drawn into (VLC uses a SurfaceView, or a TextureView with the brightness boost). */
@@ -440,31 +446,114 @@ final class LedSync {
      * with a little extra colour; found = -1 when the frame is all dark; level 0.12..1 = how bright the scene is.
      */
     static float[] frameColor(int[] px, int w, int h) {
+        return frameColor(px, w, h, new int[]{0, 0, w, h});
+    }
+
+    /**
+     * The colour for the strip from the picture inside area {x0, y0, x1, y1} (black bars left out):
+     * colourful pixels and the picture's edges count most, grey / dark ones little.
+     */
+    static float[] frameColor(int[] px, int w, int h, int[] area) {
+        int x0 = area[0], y0 = area[1], x1 = area[2], y1 = area[3];
+        int aw = Math.max(1, x1 - x0), ah = Math.max(1, y1 - y0);
         double sr = 0, sg = 0, sb = 0, sw = 0, lumAll = 0;
-        float half = Math.min(w, h) / 2f;
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++) {
+        float half = Math.min(aw, ah) / 2f;
+        float[] hsv = new float[3];
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++) {
                 int p = px[y * w + x];
                 int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
                 float lum = (0.299f * r + 0.587f * g + 0.114f * b) / 255f;
                 lumAll += lum;
-                if (lum < 0.06f) continue;                          // black bars / very dark: no colour
-                float d = Math.min(Math.min(x, w - 1 - x), Math.min(y, h - 1 - y)) / half;
-                float wt = 1f + 2f * (1f - Math.min(1f, d));
+                if (lum < 0.06f) continue;                          // very dark: no colour
+                rgbToHsv(p, hsv);
+                float d = Math.min(Math.min(x - x0, x1 - 1 - x), Math.min(y - y0, y1 - 1 - y)) / Math.max(1f, half);
+                float wt = (1f + 2f * (1f - Math.min(1f, d))) * (0.25f + 1.5f * hsv[1]);   // colour beats grey
                 sr += r * wt;
                 sg += g * wt;
                 sb += b * wt;
                 sw += wt;
             }
-        float level = 0.12f + 0.88f * (float) Math.min(1.0, (lumAll / (w * h)) * 2.4);
+        float level = 0.12f + 0.88f * (float) Math.min(1.0, (lumAll / (aw * ah)) * 2.4);
         if (sw < 1) return new float[]{0, 0, 0, -1, 0.12f};
-        float[] hsv = new float[3];
         int avg = (255 << 24) | ((int) (sr / sw) << 16) | ((int) (sg / sw) << 8) | (int) (sb / sw);
         rgbToHsv(avg, hsv);
         hsv[1] = Math.min(1f, hsv[1] * 1.35f);                      // richer on LEDs
         hsv[2] = 1f;                                                // brightness is given by "level"
         int[] rgb = hsvToRgb(hsv);
         return new float[]{rgb[0], rgb[1], rgb[2], 1, level};
+    }
+
+    /**
+     * Where the movie really is: black (or, through a camera, dark-grey) bars at the top / bottom
+     * (or left / right) are found and left out. {x0, y0, x1, y1}. At most 35 % per side. Pure Java.
+     */
+    static int[] pictureArea(int[] px, int w, int h) {
+        float[] rowM = new float[h], rowS = new float[h], colM = new float[w], colS = new float[w];
+        float[] l = new float[w * h];
+        for (int i = 0; i < w * h; i++) {
+            int p = px[i];
+            l[i] = (0.299f * ((p >> 16) & 255) + 0.587f * ((p >> 8) & 255) + 0.114f * (p & 255)) / 255f;
+        }
+        for (int y = 0; y < h; y++) {
+            float m = 0, q = 0;
+            for (int x = 0; x < w; x++) {
+                m += l[y * w + x];
+                q += l[y * w + x] * l[y * w + x];
+            }
+            m /= w;
+            rowM[y] = m;
+            rowS[y] = (float) Math.sqrt(Math.max(0, q / w - m * m));
+        }
+        for (int x = 0; x < w; x++) {
+            float m = 0, q = 0;
+            for (int y = 0; y < h; y++) {
+                m += l[y * w + x];
+                q += l[y * w + x] * l[y * w + x];
+            }
+            m /= h;
+            colM[x] = m;
+            colS[x] = (float) Math.sqrt(Math.max(0, q / h - m * m));
+        }
+        // the middle of the picture: the bars must be darker and flatter than it
+        float mid = 0;
+        for (int y = h / 4; y < h - h / 4; y++) mid += rowM[y];
+        mid /= Math.max(1, h - 2 * (h / 4));
+        float limit = Math.min(0.22f, mid - 0.04f);
+        int top = 0, bot = 0, left = 0, right = 0;
+        while (top < h * 0.35f && rowM[top] < limit && rowS[top] < 0.05f) top++;
+        while (bot < h * 0.35f && rowM[h - 1 - bot] < limit && rowS[h - 1 - bot] < 0.05f) bot++;
+        while (left < w * 0.35f && colM[left] < limit && colS[left] < 0.05f) left++;
+        while (right < w * 0.35f && colM[w - 1 - right] < limit && colS[w - 1 - right] < 0.05f) right++;
+        if (top >= h * 0.35f || bot >= h * 0.35f) top = bot = 0;     // a dark scene, not bars
+        if (left >= w * 0.35f || right >= w * 0.35f) left = right = 0;
+        return new int[]{left, top, w - right, h - bot};
+    }
+
+    private static int[] area;                                   // the picture area, kept steady between frames
+    private static int areaW, areaH;
+
+    /** pictureArea, smoothed: bars don't come and go with every dark frame. */
+    private static synchronized int[] steadyArea(int[] px, int w, int h) {
+        int[] a = pictureArea(px, w, h);
+        if (area == null || areaW != w || areaH != h) {
+            area = a;
+            areaW = w;
+            areaH = h;
+            return a.clone();
+        }
+        boolean flat = a[0] == 0 && a[1] == 0 && a[2] == w && a[3] == h;
+        if (flat && (area[1] > 0 || area[0] > 0)) {
+            // a dark frame can hide the bars: keep the last ones unless bright content reached the edge
+            float edge = 0;
+            for (int x = 0; x < w; x++) {
+                int p = px[x];
+                edge += (0.299f * ((p >> 16) & 255) + 0.587f * ((p >> 8) & 255) + 0.114f * (p & 255)) / 255f;
+            }
+            if (edge / w < 0.25f) return area.clone();
+        }
+        for (int i = 0; i < 4; i++) area[i] = Math.round(area[i] * 0.6f + a[i] * 0.4f);
+        return area.clone();
     }
 
     // (own HSV maths so frameColor needs nothing from Android)
@@ -489,5 +578,124 @@ final class LedSync {
         if (hh < 60) { r = c; g = x; b = 0; } else if (hh < 120) { r = x; g = c; b = 0; } else if (hh < 180) { r = 0; g = c; b = x; }
         else if (hh < 240) { r = 0; g = x; b = c; } else if (hh < 300) { r = x; g = 0; b = c; } else { r = c; g = 0; b = x; }
         return new int[]{Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)};
+    }
+
+    // ================================================================== control from the phone remote
+
+    /** Everything the phone's LED strip panel shows (in the TV's /state). */
+    static org.json.JSONObject stateJson() {
+        org.json.JSONObject o = new org.json.JSONObject();
+        try {
+            o.put("has", !address().isEmpty());
+            o.put("name", Store.getStr("led_name", "LED controller"));
+            o.put("connected", LedStrip.connected());
+            o.put("mode", mode());
+            o.put("last", Store.getStr("led_last_mode", MOVIE));
+            o.put("bright", brightness());
+            o.put("smooth", smoothness());
+            o.put("mood", moodPick());
+            o.put("moodNow", moodLabel());
+            o.put("moodStr", moodStrength());
+            o.put("scenes", scenesOn());
+            o.put("motion", motionOn());
+            o.put("fx", fxRight() > 0 || fxLeft() > 0);
+            o.put("camera", LedCamera.wanted());
+            o.put("cameraOn", LedCamera.active());
+            o.put("screen", LedCapture.active());
+            o.put("color", soundColor());
+            o.put("status", OFF.equals(mode()) ? T.t("Off") : status());
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    /** A change sent from the phone remote ("ledmode", "movie" …). Returns the message for the phone. */
+    static String remote(final Context c, String cmd, String v) {
+        final Context app = c.getApplicationContext();
+        if (!"ledopen".equals(cmd) && address().isEmpty()) return T.t("Set up the LED strip on the TV first (LED strip → find controller)");
+        int n;
+        try {
+            n = Integer.parseInt(v);
+        } catch (Exception e) {
+            n = 0;
+        }
+        final int num = n;
+        switch (cmd) {
+            case "ledpower":
+                if ("1".equals(v)) {
+                    String m = Store.getStr("led_last_mode", MOVIE);
+                    Store.putStr("led_mode", OFF.equals(m) ? MOVIE : m);
+                    main(() -> {
+                        if (LedStrip.connected()) LedStrip.write(LedStrip.power(true));
+                        settingsChanged(app);
+                    });
+                    return T.t("LED strip on");
+                }
+                if (!OFF.equals(mode())) Store.putStr("led_last_mode", mode());
+                main(() -> {
+                    if (LedStrip.connected()) LedStrip.write(LedStrip.power(false));
+                });
+                if (mainH == null) mainH = new Handler(Looper.getMainLooper());
+                mainH.postDelayed(() -> {
+                    Store.putStr("led_mode", OFF);
+                    settingsChanged(app);
+                }, 300);
+                return T.t("LED strip off");
+            case "ledmode":
+                if (!(MOVIE.equals(v) || SOUND.equals(v) || BOTH.equals(v) || COLOR.equals(v) || OFF.equals(v))) return T.t("Unknown mode");
+                Store.putStr("led_mode", v);
+                main(() -> {
+                    if (!OFF.equals(v) && LedStrip.connected()) {
+                        LedStrip.write(LedStrip.power(true));
+                        LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));
+                    }
+                    settingsChanged(app);
+                });
+                return T.t("LED mode") + ": " + modeLabel();
+            case "ledbright":
+                Store.putInt("led_bright", Math.max(5, Math.min(100, num)));
+                return T.t("Brightness") + " " + brightness() + "%";
+            case "ledsmooth":
+                Store.putInt("led_smooth", Math.max(0, Math.min(100, num)));
+                return T.t("Smoothness") + " " + smoothness() + "%";
+            case "ledmood":
+                setMoodPick(Math.max(MOOD_OFF, Math.min(LedMood.SCIFI, num)));
+                return T.t("Movie mood") + ": " + (moodPick() == MOOD_OFF ? T.t("Off") : moodPick() == LedMood.AUTO ? T.t("Auto") : LedMood.name(moodPick()));
+            case "ledmoodstr":
+                Store.putInt("led_mood_str", Math.max(0, Math.min(100, num)));
+                return T.t("Mood strength") + " " + moodStrength() + "%";
+            case "ledscenes":
+                Store.putBool("led_scenes", "1".equals(v));
+                return T.t("Movie effects") + ": " + T.t(scenesOn() ? "On" : "Off");
+            case "ledmotion":
+                if ("1".equals(v) && fxRight() <= 0 && fxLeft() <= 0)
+                    return T.t("First choose the running effects on the TV: LED strip → Effects lab");
+                Store.putBool("led_motion", "1".equals(v));
+                return T.t("Moving light") + ": " + T.t(motionOn() ? "On" : "Off");
+            case "ledcamera":
+                if ("1".equals(v) && !LedCamera.cameraAllowed(app))
+                    return T.t("Allow the camera on the TV first: LED strip → Camera");
+                Store.putBool("led_camera", "1".equals(v));
+                main(() -> settingsChanged(app));
+                return T.t("Camera") + ": " + T.t(LedCamera.wanted() ? "On" : "Off");
+            case "ledcolor":
+                Store.putInt("led_color", num | 0xFF000000);
+                return T.t("Colour set");
+            case "ledopen":
+                main(() -> {
+                    try {
+                        LedActivity.open(app);
+                    } catch (Throwable ignored) {
+                    }
+                });
+                return T.t("LED strip opened on the TV");
+            default:
+                return T.t("Unknown LED command");
+        }
+    }
+
+    private static void main(Runnable r) {
+        if (mainH == null) mainH = new Handler(Looper.getMainLooper());
+        mainH.post(r);
     }
 }

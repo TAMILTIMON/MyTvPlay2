@@ -688,6 +688,7 @@ public class WebServer extends NanoHTTPD {
                     String c = val(p, "c");
                     String v = val(p, "v");
                     String b = val(p, "b");
+                    if (c != null && c.startsWith("led")) return msg(LedSync.remote(ctx, c, v));   // 💡 LED strip from the phone
                     if ("adbsetup".equals(c)) {
                         // runs on the TV; the TV shows "Allow debugging?" the first time
                         new Thread(() -> {
@@ -1260,6 +1261,7 @@ public class WebServer extends NanoHTTPD {
         o.put("settext", true);                     // this TV understands /settext (whole-text sync)
         o.put("batch", true);                       // …and cloud bundles (the fast lane from outside home)
         o.put("voice", !VoiceMsg.off());            // 🎙 voice messages allowed on this TV
+        o.put("led", LedSync.stateJson());          // 💡 LED strip panel on the phone
         boolean tvDark = !"light".equals(Store.getStr("theme", "dark"));
         int[] pc = Palette.resolve(tvDark);
         o.put("pal", new JSONObject().put("i", Palette.index()).put("custom", Palette.hasCustom()).put("dark", tvDark)
