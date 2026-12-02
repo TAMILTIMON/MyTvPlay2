@@ -64,7 +64,9 @@ public class LedActivity extends Activity {
     private LinearLayout scenesPanel, moodPanel, camPanel;
     private TextView camVal, camStatus;
     private ImageView camPreview, seenView;
-    private TextView seenLabel;
+    private TextView seenLabel, areaVal;
+    private LinearLayout areaPanel;
+    private AreaView areaView;
     private ImageView powerBtn;
     private FrameLayout powerHolder;
     private GlowView glow;
@@ -265,7 +267,7 @@ public class LedActivity extends Activity {
         statusLine = text(13, Ui.DIM, false);
         statusLine.setPadding(dp(2), dp(8), 0, 0);
         dev.addView(statusLine);
-        if (!C.remote()) {                                     // what the lights are looking at, with the bars marked
+        {                                                      // what the lights are looking at, with the bars marked
             seenLabel = text(12, Ui.DIM, false);
             seenLabel.setText(T.t("What the lights see (the frame = the movie, black bars left out):"));
             seenLabel.setPadding(dp(2), dp(8), 0, dp(4));
@@ -310,6 +312,16 @@ public class LedActivity extends Activity {
         moodPanel.setPadding(dp(10), 0, dp(6), dp(8));
         moodPanel.setVisibility(View.GONE);
         list.addView(moodPanel);
+        areaVal = listRow(list, "crop", 0xFF14B8A6, T.t("Picture area (black bars)"), v -> {
+            boolean show = areaPanel.getVisibility() != View.VISIBLE;
+            areaPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) drawArea();
+        });
+        areaPanel = new LinearLayout(this);
+        areaPanel.setOrientation(LinearLayout.VERTICAL);
+        areaPanel.setPadding(dp(10), 0, dp(6), dp(8));
+        areaPanel.setVisibility(View.GONE);
+        list.addView(areaPanel);
         camVal = listRow(list, "camera", 0xFF0EA5E9, T.t("Camera (optional)"), v -> {
             boolean show = camPanel.getVisibility() != View.VISIBLE;
             camPanel.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -453,6 +465,7 @@ public class LedActivity extends Activity {
         motionVal.setText(T.t(C.motionOn() ? "On" : "Off"));
         drawScenes();
         drawMood();
+        areaVal.setText(areaName(C.areaMode()));
         camVal.setText(C.cameraActive() ? T.t("On") : C.cameraWanted() ? T.t("Waiting") : T.t("Off"));
         refresh();
     }
@@ -478,26 +491,70 @@ public class LedActivity extends Activity {
     /** The picture the lights used last, with a frame around the part counted as the movie. */
     private void showSeen() {
         if (seenView == null) return;
-        int[] px = LedSync.seen, a = LedSync.seenArea;
-        int w = LedSync.seenW, h = LedSync.seenH;
-        boolean show = px != null && a != null && w > 0 && h > 0 && !LedSync.OFF.equals(C.mode());
+        android.graphics.Bitmap small = C.seen();
+        float[] a = C.seenAreaPct();
+        boolean show = small != null && a != null && !LedSync.OFF.equals(C.mode());
         seenView.setVisibility(show ? View.VISIBLE : View.GONE);
         seenLabel.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (areaView != null && small != null) areaView.picture(small, a);
         if (!show) return;
         try {
-            int k = 4;                                          // bigger, so the frame line is sharp
-            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w * k, h * k, android.graphics.Bitmap.Config.ARGB_8888);
+            int W = 256, H = 144;                               // bigger, so the frame line is sharp
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(W, H, android.graphics.Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(b);
-            android.graphics.Bitmap small = android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888);
-            c.drawBitmap(small, null, new android.graphics.Rect(0, 0, w * k, h * k), null);
-            Paint p = new Paint();
+            Paint fp = new Paint(Paint.FILTER_BITMAP_FLAG);
+            c.drawBitmap(small, null, new android.graphics.Rect(0, 0, W, H), fp);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(2);
+            p.setStrokeWidth(3);
             p.setColor(0xFF34D399);
-            c.drawRect(a[0] * k + 1, a[1] * k + 1, a[2] * k - 1, a[3] * k - 1, p);
+            c.drawRect(a[0] * W / 100f + 1.5f, a[1] * H / 100f + 1.5f, a[2] * W / 100f - 1.5f, a[3] * H / 100f - 1.5f, p);
             seenView.setImageBitmap(b);
         } catch (Throwable ignored) {
         }
+    }
+
+    // ================================================================== picture area (black bars)
+
+    private static final String[][] AREAS = {{"auto", "Auto (find the bars)"}, {"16:9", "Full screen 16:9"},
+            {"1.85", "1.85 : 1"}, {"2.0", "2 : 1"}, {"2.39", "Cinema 2.39 : 1"}, {"4:3", "4 : 3"}, {"custom", "Draw my own"}};
+
+    private String areaName(String m) {
+        for (String[] x : AREAS) if (x[0].equals(m)) return T.t(x[1]);
+        return m;
+    }
+
+    private void drawArea() {
+        areaVal.setText(areaName(C.areaMode()));
+        areaPanel.removeAllViews();
+        TextView n = text(13, Ui.DIM, false);
+        n.setText(T.t("Which part of the screen is the movie. Auto finds black bars by itself; or pick the movie's shape; or draw the frame yourself — drag its edges (on the TV: OK picks an edge, arrows move it)."));
+        n.setPadding(dp(2), dp(4), 0, dp(6));
+        areaPanel.addView(n);
+        LinearLayout r = row();
+        for (final String[] x : AREAS) {
+            boolean on = x[0].equals(C.areaMode());
+            add(r, pill(x[0].equals("custom") ? "crop" : x[0].equals("auto") ? "sparkles" : "maximize", T.t(x[1]), on, v -> {
+                C.set("led_area", x[0]);
+                drawArea();
+            }));
+        }
+        areaPanel.addView(wrap(r));
+        areaView = new AreaView(this, (l, t, rr, b) -> {
+            C.set("led_area_custom", Math.round(l) + "," + Math.round(t) + "," + Math.round(rr) + "," + Math.round(b));
+            if (!LedSync.CUSTOM_AREA.equals(C.areaMode())) {
+                C.set("led_area", LedSync.CUSTOM_AREA);              // drawing = your own frame
+                areaVal.setText(areaName(LedSync.CUSTOM_AREA));
+            }
+        });
+        float[] cur = LedSync.CUSTOM_AREA.equals(C.areaMode()) ? LedSync.parseArea(C.areaCustom()) : C.seenAreaPct();
+        areaView.frame(cur != null ? cur : LedSync.parseArea(C.areaCustom()));
+        android.graphics.Bitmap pic = C.seen();
+        if (pic != null) areaView.picture(pic, null);
+        int w = Math.min(getResources().getDisplayMetrics().widthPixels - dp(70), dp(480));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, w * 9 / 16);
+        lp.setMargins(0, dp(10), 0, dp(4));
+        areaPanel.addView(areaView, lp);
     }
 
     // ================================================================== ⏻ power
@@ -1182,6 +1239,165 @@ public class LedActivity extends Activity {
     private void test(int r, int g, int b) {
         if (!ensureConnected()) return;
         C.test(r, g, b);
+    }
+
+    // ================================================================== draw the movie's frame
+
+    /**
+     * The picture the lights see, with the movie's frame on it. Drag an edge or a corner (touch), or on the
+     * TV: OK picks top → bottom → left → right, ◀ ▶ ▲ ▼ move it. Calls back when you let go.
+     */
+    static final class AreaView extends View {
+        interface Done {
+            void area(float l, float t, float r, float b);
+        }
+
+        private final Done done;
+        private final float[] f = {0, 12, 100, 88};               // l, t, r, b in %
+        private android.graphics.Bitmap pic;
+        private final Paint dim = new Paint(), line = new Paint(Paint.ANTI_ALIAS_FLAG), knob = new Paint(Paint.ANTI_ALIAS_FLAG),
+                hint = new Paint(Paint.ANTI_ALIAS_FLAG), img = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private int dragL = -1, dragT = -1;                       // which edges move (0 = l/t, 2 = r/b)
+        private int edge;                                         // TV: 0 top, 1 bottom, 2 left, 3 right
+        private final float d;
+
+        AreaView(Context c, Done done) {
+            super(c);
+            this.done = done;
+            d = c.getResources().getDisplayMetrics().density;
+            dim.setColor(0x99000000);
+            line.setStyle(Paint.Style.STROKE);
+            line.setStrokeWidth(2.5f * d);
+            line.setColor(0xFF34D399);
+            knob.setColor(0xFF34D399);
+            hint.setColor(0xCCFFFFFF);
+            hint.setTextSize(12 * d);
+            hint.setTextAlign(Paint.Align.CENTER);
+            setBackground(Ui.card(c, 0xFF000000, Ui.STROKE, 8));
+            setFocusable(true);
+            setClickable(true);
+        }
+
+        void frame(float[] a) {
+            System.arraycopy(a, 0, f, 0, 4);
+            invalidate();
+        }
+
+        /** New picture (and, while not being dragged, the frame the TV is using). */
+        void picture(android.graphics.Bitmap b, float[] area) {
+            pic = b;
+            if (area != null && dragL < 0 && dragT < 0 && !isFocused()) System.arraycopy(area, 0, f, 0, 4);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            if (pic != null) c.drawBitmap(pic, null, new RectF(0, 0, w, h), img);
+            else c.drawText(T.t("Play a video — its picture shows here"), w / 2, h / 2, hint);
+            float l = f[0] * w / 100, t = f[1] * h / 100, r = f[2] * w / 100, b = f[3] * h / 100;
+            c.drawRect(0, 0, w, t, dim);                          // outside the frame: darker
+            c.drawRect(0, b, w, h, dim);
+            c.drawRect(0, t, l, b, dim);
+            c.drawRect(r, t, w, b, dim);
+            c.drawRect(l, t, r, b, line);
+            float k = 5 * d;
+            for (float[] p : new float[][]{{l, t}, {r, t}, {l, b}, {r, b}, {(l + r) / 2, t}, {(l + r) / 2, b}, {l, (t + b) / 2}, {r, (t + b) / 2}})
+                c.drawCircle(p[0], p[1], k, knob);
+            if (isFocused()) {                                    // TV: the edge being moved
+                Paint sel = new Paint(line);
+                sel.setColor(Ui.ACCENT);
+                sel.setStrokeWidth(5 * d);
+                if (edge == 0) c.drawLine(l, t, r, t, sel);
+                else if (edge == 1) c.drawLine(l, b, r, b, sel);
+                else if (edge == 2) c.drawLine(l, t, l, b, sel);
+                else c.drawLine(r, t, r, b, sel);
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent e) {
+            float w = getWidth(), h = getHeight();
+            float x = e.getX() * 100 / w, y = e.getY() * 100 / h;
+            float grab = 24 * d * 100 / Math.max(1, Math.min(w, h));
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    dragL = Math.abs(x - f[0]) < grab ? 0 : Math.abs(x - f[2]) < grab ? 2 : -1;
+                    dragT = Math.abs(y - f[1]) < grab ? 1 : Math.abs(y - f[3]) < grab ? 3 : -1;
+                    if (dragL < 0 && dragT < 0) {                // inside: the nearest edge
+                        float[] dist = {Math.abs(x - f[0]), Math.abs(y - f[1]), Math.abs(x - f[2]), Math.abs(y - f[3])};
+                        int m = 0;
+                        for (int i = 1; i < 4; i++) if (dist[i] < dist[m]) m = i;
+                        if (m == 0 || m == 2) dragL = m;
+                        else dragT = m;
+                    }
+                    move(x, y);
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    move(x, y);
+                    return true;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    move(x, y);
+                    dragL = dragT = -1;
+                    if (done != null) done.area(f[0], f[1], f[2], f[3]);
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        private void move(float x, float y) {
+            x = Math.max(0, Math.min(100, x));
+            y = Math.max(0, Math.min(100, y));
+            if (dragL == 0) f[0] = Math.min(x, f[2] - 5);
+            if (dragL == 2) f[2] = Math.max(x, f[0] + 5);
+            if (dragT == 1) f[1] = Math.min(y, f[3] - 5);
+            if (dragT == 3) f[3] = Math.max(y, f[1] + 5);
+            invalidate();
+        }
+
+        @Override
+        public boolean onKeyDown(int code, android.view.KeyEvent e) {
+            int dx = 0, dy = 0;
+            switch (code) {
+                case android.view.KeyEvent.KEYCODE_DPAD_CENTER:
+                case android.view.KeyEvent.KEYCODE_ENTER:
+                    edge = (edge + 1) % 4;
+                    invalidate();
+                    return true;
+                case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
+                    dx = -1;
+                    break;
+                case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
+                    dx = 1;
+                    break;
+                case android.view.KeyEvent.KEYCODE_DPAD_UP:
+                    dy = -1;
+                    break;
+                case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
+                    dy = 1;
+                    break;
+                default:
+                    return super.onKeyDown(code, e);
+            }
+            // top / bottom edges move with ▲ ▼; left / right with ◀ ▶ — the other keys leave the frame
+            if ((edge < 2 && dy == 0) || (edge >= 2 && dx == 0)) return super.onKeyDown(code, e);
+            if (edge == 0) f[1] = Math.max(0, Math.min(f[3] - 5, f[1] + dy));
+            else if (edge == 1) f[3] = Math.min(100, Math.max(f[1] + 5, f[3] + dy));
+            else if (edge == 2) f[0] = Math.max(0, Math.min(f[2] - 5, f[0] + dx));
+            else f[2] = Math.min(100, Math.max(f[0] + 5, f[2] + dx));
+            invalidate();
+            if (done != null) done.area(f[0], f[1], f[2], f[3]);
+            return true;
+        }
+
+        @Override
+        protected void onFocusChanged(boolean g, int dir, android.graphics.Rect prev) {
+            super.onFocusChanged(g, dir, prev);
+            invalidate();
+        }
     }
 
     // ================================================================== left ↔ right slider

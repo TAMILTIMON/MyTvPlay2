@@ -67,6 +67,17 @@ abstract class LedCtl {
 
     abstract String lastMode();
 
+    /** "auto", "16:9", "1.85", "2.0", "2.39", "4:3" or "custom". */
+    abstract String areaMode();
+
+    abstract String areaCustom();
+
+    /** The last picture the lights used (small), or null. */
+    abstract android.graphics.Bitmap seen();
+
+    /** The part counted as the movie {l, t, r, b} in %, or null. */
+    abstract float[] seenAreaPct();
+
     String modeLabel() {
         String m = mode();
         return LedSync.OFF.equals(m) ? T.t("Off") : LedSync.MOVIE.equals(m) ? T.t("Movie colours") : LedSync.SOUND.equals(m) ? T.t("Sound")
@@ -215,6 +226,29 @@ abstract class LedCtl {
             return Store.getStr("led_last_mode", LedSync.MOVIE);
         }
 
+        String areaMode() {
+            return LedSync.areaMode();
+        }
+
+        String areaCustom() {
+            return LedSync.areaCustom();
+        }
+
+        android.graphics.Bitmap seen() {
+            int[] px = LedSync.seen;
+            int w = LedSync.seenW, h = LedSync.seenH;
+            if (px == null || w <= 0 || h <= 0) return null;
+            try {
+                return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
+        float[] seenAreaPct() {
+            return LedSync.seenAreaPct();
+        }
+
         void set(String key, Object v) {
             if (v instanceof Boolean) Store.putBool(key, (Boolean) v);
             else if (v instanceof Integer) Store.putInt(key, (Integer) v);
@@ -344,7 +378,9 @@ abstract class LedCtl {
                     JSONObject l = null;
                     if (small) {
                         try {
-                            l = TvClient.postDirect(ip, "/led", new HashMap<String, String>());
+                            HashMap<String, String> q = new HashMap<>();
+                            q.put("pic", "1");                  // + the little picture the lights see
+                            l = TvClient.postDirect(ip, "/led", q);
                             if (!l.has("mode")) l = null;
                         } catch (TvClient.AuthNeeded e) {
                             throw e;
@@ -506,6 +542,37 @@ abstract class LedCtl {
             return L.optString("last", LedSync.MOVIE);
         }
 
+        String areaMode() {
+            return L.optString("area", LedSync.AUTO_AREA);
+        }
+
+        String areaCustom() {
+            return L.optString("areaCustom", "0,12,100,88");
+        }
+
+        private String picKey = "";
+        private android.graphics.Bitmap pic;
+
+        android.graphics.Bitmap seen() {
+            String b64 = L.optString("pic", "");
+            if (b64.isEmpty()) return pic;
+            if (!b64.equals(picKey)) {
+                try {
+                    byte[] d = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                    pic = android.graphics.BitmapFactory.decodeByteArray(d, 0, d.length);
+                    picKey = b64;
+                } catch (Throwable ignored) {
+                }
+            }
+            return pic;
+        }
+
+        float[] seenAreaPct() {
+            String a = L.optString("seenArea", "");
+            if (a.isEmpty()) return null;
+            return LedSync.parseArea(a);
+        }
+
         /** Set right away here (the screen shows it at once), then on the TV. */
         private void local(String k, Object v) {
             try {
@@ -587,6 +654,8 @@ abstract class LedCtl {
             JSON_KEYS.put("led_fx_ms", "fxMs");
             JSON_KEYS.put("led_fx_try", "fxTry");
             JSON_KEYS.put("led_screen", "screenWanted");
+            JSON_KEYS.put("led_area", "area");
+            JSON_KEYS.put("led_area_custom", "areaCustom");
         }
     }
 }

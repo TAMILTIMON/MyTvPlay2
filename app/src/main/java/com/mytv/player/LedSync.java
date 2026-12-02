@@ -428,7 +428,7 @@ final class LedSync {
 
     /** Black bars cut off first, then colour, movie effects, mood and movement from the real picture. */
     private static void use(int[] px, int w, int hh, long now, boolean colour) {
-        int[] a = steadyArea(px, w, hh);
+        int[] a = AUTO_AREA.equals(areaMode()) ? steadyArea(px, w, hh) : fixedArea(areaMode(), areaCustom(), w, hh);
         seen = px;
         seenW = w;
         seenH = hh;
@@ -541,6 +541,91 @@ final class LedSync {
         return new int[]{left, top, w - right, h - bot};
     }
 
+    // ------------------------------------------------------------------ picture area chosen by the viewer
+
+    static final String AUTO_AREA = "auto", CUSTOM_AREA = "custom";
+
+    /** "auto" (find the black bars), a movie shape ("1.85", "2.39", "4:3", "16:9") or "custom" (drawn). */
+    static String areaMode() {
+        return Store.getStr("led_area", AUTO_AREA);
+    }
+
+    /** The drawn area: "left,top,right,bottom" in % of the screen. */
+    static String areaCustom() {
+        return Store.getStr("led_area_custom", "0,12,100,88");
+    }
+
+    /** The movie's part of a w×h picture for a chosen shape or the drawn area. Pure Java. */
+    static int[] fixedArea(String mode, String custom, int w, int h) {
+        if (CUSTOM_AREA.equals(mode)) {
+            float[] c = parseArea(custom);
+            int l = Math.round(c[0] * w / 100f), t = Math.round(c[1] * h / 100f);
+            int r = Math.round(c[2] * w / 100f), b = Math.round(c[3] * h / 100f);
+            if (r - l < 2 || b - t < 2) return new int[]{0, 0, w, h};
+            return new int[]{Math.max(0, l), Math.max(0, t), Math.min(w, r), Math.min(h, b)};
+        }
+        float ratio;
+        switch (mode) {
+            case "4:3":
+                ratio = 4f / 3f;
+                break;
+            case "1.85":
+                ratio = 1.85f;
+                break;
+            case "2.0":
+                ratio = 2.0f;
+                break;
+            case "2.39":
+                ratio = 2.39f;
+                break;
+            default:
+                return new int[]{0, 0, w, h};                    // 16:9 = the whole screen
+        }
+        float screen = w / (float) h;
+        if (ratio > screen) {                                    // wider movie: bars at the top and bottom
+            int ch = Math.round(w / ratio), bar = (h - ch) / 2;
+            return new int[]{0, bar, w, h - bar};
+        }
+        int cw = Math.round(h * ratio), bar = (w - cw) / 2;      // narrower: bars at the sides
+        return new int[]{bar, 0, w - bar, h};
+    }
+
+    /** "l,t,r,b" (%) → numbers, sensible if broken. Pure Java. */
+    static float[] parseArea(String s) {
+        float[] o = {0, 12, 100, 88};
+        try {
+            String[] p = s.split(",");
+            for (int i = 0; i < 4; i++) o[i] = Math.max(0, Math.min(100, Float.parseFloat(p[i].trim())));
+        } catch (Exception ignored) {
+        }
+        if (o[2] < o[0] + 5) o[2] = Math.min(100, o[0] + 5);
+        if (o[3] < o[1] + 5) o[3] = Math.min(100, o[1] + 5);
+        return o;
+    }
+
+    /** The last picture the lights used as a small JPEG in Base64 (for the phone's preview), or "". */
+    static String seenJpeg() {
+        int[] px = seen;
+        int w = seenW, h = seenH;
+        if (px == null || w <= 0 || h <= 0) return "";
+        try {
+            Bitmap b = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            b.compress(Bitmap.CompressFormat.JPEG, 80, o);
+            return android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** The part counted as the movie, in % of the picture: {l, t, r, b} (null if nothing seen yet). */
+    static float[] seenAreaPct() {
+        int[] a = seenArea;
+        int w = seenW, h = seenH;
+        if (a == null || w <= 0 || h <= 0) return null;
+        return new float[]{a[0] * 100f / w, a[1] * 100f / h, a[2] * 100f / w, a[3] * 100f / h};
+    }
+
     /** How many rows (or columns) from this edge are bar. */
     private static int edge(boolean[] d, int w, int h, int start, int step, boolean rows) {
         int n = rows ? h : w, max = Math.round(n * 0.45f), bar = 0, gap = 0;
@@ -625,8 +710,17 @@ final class LedSync {
 
     /** Everything the phone's LED strip panel shows (in the TV's /state). */
     static org.json.JSONObject stateJson() {
+        return stateJson(false);
+    }
+
+    static org.json.JSONObject stateJson(boolean pic) {
         org.json.JSONObject o = new org.json.JSONObject();
         try {
+            o.put("area", areaMode());
+            o.put("areaCustom", areaCustom());
+            float[] sa = seenAreaPct();
+            if (sa != null) o.put("seenArea", sa[0] + "," + sa[1] + "," + sa[2] + "," + sa[3]);
+            if (pic) o.put("pic", seenJpeg());
             o.put("has", !address().isEmpty());
             o.put("name", Store.getStr("led_name", "LED controller"));
             o.put("connected", LedStrip.connected());
@@ -742,6 +836,10 @@ final class LedSync {
                 if (eq <= 0) return T.t("Unknown LED setting");
                 String k = v.substring(0, eq), val = v.substring(eq + 1);
                 if (!k.startsWith("led_") || k.equals("led_addr") || k.equals("led_name")) return T.t("Unknown LED setting");
+                if (k.equals("led_area") || k.equals("led_area_custom")) {     // text settings
+                    Store.putStr(k, val);
+                    return "";
+                }
                 boolean isBool = k.startsWith("led_sc_") || k.equals("led_scenes") || k.equals("led_motion")
                         || k.equals("led_screen") || k.equals("led_camera");
                 if (isBool) {
