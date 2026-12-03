@@ -1275,7 +1275,24 @@ public class PlayerActivity extends AppCompatActivity {
         }
         String enc = Store.getStr("subenc", "");
         if (!enc.isEmpty()) o.add("--subsdec-encoding=" + enc);
-        libVLC = new LibVLC(this, o);
+        // the video equalizer (same as the music one) works on this sound session
+        int fxSession = 0;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null && android.os.Build.VERSION.SDK_INT >= 21) fxSession = am.generateAudioSessionId();
+        } catch (Throwable ignored) {
+        }
+        if (fxSession > 0) o.add("--audiotrack-session-id=" + fxSession);
+        try {
+            libVLC = new LibVLC(this, o);
+        } catch (Throwable t) {                                   // an engine without that option: as before
+            if (fxSession > 0) {
+                o.remove("--audiotrack-session-id=" + fxSession);
+                fxSession = 0;
+            }
+            libVLC = new LibVLC(this, o);
+        }
+        if (fxSession > 0) MusicFx.VIDEO.attach(fxSession);
         mp = new MediaPlayer(libVLC);
         mp.setEventListener(events);
         attachVideo();
@@ -1308,6 +1325,7 @@ public class PlayerActivity extends AppCompatActivity {
             }
             libVLC = null;
         }
+        MusicFx.VIDEO.release();
         closePfd();
     }
 
@@ -2890,6 +2908,8 @@ public class PlayerActivity extends AppCompatActivity {
         acts.add(new Runnable() { public void run() { menuZoom(); } });
         labels.add(T.t("Equalizer: ") + eqLabel());
         acts.add(new Runnable() { public void run() { menuEq(); } });
+        labels.add(T.t("Pro equalizer (like Music)") + ": " + (MusicFx.VIDEO.on() ? MusicFx.VIDEO.presetLabel() : T.t("Off")));
+        acts.add(new Runnable() { public void run() { PowerEqActivity.openVideo(PlayerActivity.this); } });
         labels.add(T.t("Volume / boost: ") + (muted ? "muted" : volume + "%"));
         acts.add(new Runnable() { public void run() { menuVolume(); } });
         labels.add(T.t("Playback speed: ") + fmtRate(rate));

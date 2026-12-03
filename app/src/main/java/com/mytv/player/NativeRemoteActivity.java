@@ -1966,6 +1966,7 @@ public class NativeRemoteActivity extends AppCompatActivity {
         presetBtn = btn("Preset", true, v -> pickPreset());
         er.addView(presetBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
         e.addView(er);
+        full(e, btn(T.t("Pro equalizer (like Music) — open on the TV"), false, v -> cmd("proeq", "")));
         eq = new EqView(this);
         eq.setBands(PlayerActivity.eqLabels(), new float[11]);
         eq.setListener((i, db) -> {

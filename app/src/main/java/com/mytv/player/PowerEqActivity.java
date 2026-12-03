@@ -38,6 +38,17 @@ public class PowerEqActivity extends AppCompatActivity {
     private FrameLayout body;
     private int tab;
     private Button presetBtn, onBtn;
+    static final String EXTRA_VIDEO = "video_eq";
+    /** Which player's sound this screen sets: the music player's or the video player's. */
+    private FxEngine fx = MusicFx.M;
+    private boolean video;
+
+    /** The same equalizer for ZH Play's video player (its own settings; presets in common). */
+    static void openVideo(android.content.Context c) {
+        android.content.Intent i = new android.content.Intent(c, PowerEqActivity.class).putExtra(EXTRA_VIDEO, true);
+        if (!(c instanceof android.app.Activity)) i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(i);
+    }
     private final View[] tabBtns = new View[3];
     private Visualizer viz;
     private TextView spectrumHint;
@@ -63,6 +74,8 @@ public class PowerEqActivity extends AppCompatActivity {
     protected void onCreate(Bundle b) {
         Ui.apply(this);
         super.onCreate(b);
+        video = getIntent().getBooleanExtra(EXTRA_VIDEO, false);
+        fx = video ? MusicFx.VIDEO : MusicFx.M;
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         ScrollView sv = new ScrollView(this);
@@ -77,14 +90,14 @@ public class PowerEqActivity extends AppCompatActivity {
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(UiKit.darkButton(this, "arrow-left", 42, false, v -> finish()));
         TextView title = Ui.text(this, 20, Color.WHITE, true);
-        title.setText("  " + T.t("Equalizer"));
+        title.setText("  " + T.t(video ? "Video equalizer" : "Equalizer"));
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         onBtn = new Button(this);
         onBtn.setAllCaps(false);
         onBtn.setTextColor(Color.WHITE);
         onBtn.setTextSize(13);
         onBtn.setOnClickListener(v -> {
-            MusicFx.setOn(!MusicFx.on());
+            fx.setOn(!fx.on());
             refreshTop();
         });
         top.addView(onBtn, new LinearLayout.LayoutParams(dp(70), dp(38)));
@@ -116,6 +129,7 @@ public class PowerEqActivity extends AppCompatActivity {
 
         // curve + live spectrum
         curve = new PowerViews.EqCurveView(this);
+        curve.fx = fx;
         p.addView(curve, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)));
         LinearLayout pr = new LinearLayout(this);
         pr.setGravity(Gravity.CENTER_VERTICAL);
@@ -138,7 +152,7 @@ public class PowerEqActivity extends AppCompatActivity {
 
         body = new FrameLayout(this);
         p.addView(body);
-        buildMini(root);
+        if (!video) buildMini(root);                            // the music mini player (not over a movie)
         setContentView(root);
         refreshTop();
         showTab(Store.getInt("peq_tab", 0));
@@ -146,17 +160,17 @@ public class PowerEqActivity extends AppCompatActivity {
     }
 
     private void refreshTop() {
-        boolean on = MusicFx.on();
+        boolean on = fx.on();
         onBtn.setText(on ? "ON" : "OFF");
         onBtn.setBackground(on ? Ui.gradient(this, 19) : round(0xFF2A2A33, 19));
-        presetBtn.setText(MusicFx.presetLabel());
+        presetBtn.setText(fx.presetLabel());
         curve.invalidate();
     }
 
     private void changed() {
-        MusicFx.apply();
+        fx.apply();
         curve.invalidate();
-        presetBtn.setText(MusicFx.presetLabel());
+        presetBtn.setText(fx.presetLabel());
     }
 
     private void showTab(int k) {
@@ -206,19 +220,19 @@ public class PowerEqActivity extends AppCompatActivity {
         hs.addView(row);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(62), ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, 0, dp(6), 0);
-        row.addView(column(T.t("Preamp"), 0xFFE5E7EB, MusicFx.preamp(), -1200, 1200, (v, done) -> {
-            MusicFx.setPreamp(v);
+        row.addView(column(T.t("Preamp"), 0xFFE5E7EB, fx.preamp(), -1200, 1200, (v, done) -> {
+            fx.setPreamp(v);
             changed();
         }, true), lp);
-        final int[] bands = MusicFx.bands();
+        final int[] bands = fx.bands();
         for (int i = 0; i < 10; i++) {
             final int k = i;
             row.addView(column(MusicFx.LABELS[i], BAND_COL[i], bands[i], MusicFx.MIN, MusicFx.MAX, (v, done) -> {
-                int[] nb = MusicFx.bands();
+                int[] nb = fx.bands();
                 nb[k] = v;
-                MusicFx.setBands(nb);
-                Store.putStr("mfx_user_cur", "");
-                Store.putInt("mfx_preset", -1);   // own setting → "Custom"
+                fx.setBands(nb);
+                Store.putStr(fx.k("user_cur"), "");
+                Store.putInt(fx.k("preset"), -1);   // own setting → "Custom"
                 changed();
             }, false), lp);
         }
@@ -226,8 +240,8 @@ public class PowerEqActivity extends AppCompatActivity {
         LinearLayout acts = new LinearLayout(this);
         acts.setPadding(0, dp(12), 0, 0);
         acts.addView(chip("rotate-ccw", T.t("Reset"), v -> {
-            MusicFx.preset(0);
-            MusicFx.setPreamp(0);
+            fx.preset(0);
+            fx.setPreamp(0);
             changed();
             showTab(0);
         }));
@@ -287,31 +301,31 @@ public class PowerEqActivity extends AppCompatActivity {
         box.setPadding(dp(10), dp(16), dp(10), dp(16));
         LinearLayout r1 = new LinearLayout(this);
         r1.setGravity(Gravity.CENTER);
-        r1.addView(knobBox(T.t("Bass"), 0xFFEF4444, -100, 100, 0, MusicFx.bassTone(), true, "%", (v, d) -> {
-            MusicFx.setTone(v, MusicFx.trebleTone());
-            Store.putStr("mfx_user_cur", "");
+        r1.addView(knobBox(T.t("Bass"), 0xFFEF4444, -100, 100, 0, fx.bassTone(), true, "%", (v, d) -> {
+            fx.setTone(v, fx.trebleTone());
+            Store.putStr(fx.k("user_cur"), "");
             changed();
         }, 140), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        r1.addView(knobBox(T.t("Treble"), 0xFF22C55E, -100, 100, 0, MusicFx.trebleTone(), true, "%", (v, d) -> {
-            MusicFx.setTone(MusicFx.bassTone(), v);
-            Store.putStr("mfx_user_cur", "");
+        r1.addView(knobBox(T.t("Treble"), 0xFF22C55E, -100, 100, 0, fx.trebleTone(), true, "%", (v, d) -> {
+            fx.setTone(fx.bassTone(), v);
+            Store.putStr(fx.k("user_cur"), "");
             changed();
         }, 140), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         box.addView(r1);
         LinearLayout r2 = new LinearLayout(this);
         r2.setGravity(Gravity.CENTER);
         r2.setPadding(0, dp(18), 0, 0);
-        r2.addView(knobBox(T.t("Bass boost"), 0xFF3B82F6, 0, 100, 0, Store.getInt("mfx_bass", 0) / 10, false, "%", (v, d) -> {
-            Store.putInt("mfx_bass", v * 10);
-            MusicFx.apply();
+        r2.addView(knobBox(T.t("Bass boost"), 0xFF3B82F6, 0, 100, 0, Store.getInt(fx.k("bass"), 0) / 10, false, "%", (v, d) -> {
+            Store.putInt(fx.k("bass"), v * 10);
+            fx.apply();
         }, 96), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        r2.addView(knobBox(T.t("Balance"), 0xFFEAB308, -100, 100, 0, Store.getInt("mfx_balance", 0), true, "", (v, d) -> {
+        if (!video) r2.addView(knobBox(T.t("Balance"), 0xFFEAB308, -100, 100, 0, Store.getInt("mfx_balance", 0), true, "", (v, d) -> {
             Store.putInt("mfx_balance", v);
             MusicService.refreshBalance();
         }, 96), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         box.addView(r2);
         TextView h = Ui.text(this, 11, 0x80FFFFFF, false);
-        h.setText(T.t("Drag a knob up / down. Double-tap = reset. Balance: left − / right +"));
+        h.setText(video ? T.t("Drag a knob up / down. Double-tap = reset.") : T.t("Drag a knob up / down. Double-tap = reset. Balance: left − / right +"));
         h.setGravity(Gravity.CENTER);
         h.setPadding(0, dp(14), 0, 0);
         box.addView(h);
@@ -326,24 +340,24 @@ public class PowerEqActivity extends AppCompatActivity {
         box.setPadding(dp(12), dp(14), dp(12), dp(16));
         LinearLayout r1 = new LinearLayout(this);
         r1.setGravity(Gravity.CENTER);
-        r1.addView(knobBox(T.t("Limiter"), 0xFFF97316, -120, 0, -10, MusicFx.limiterTh(), false, "", (v, d) -> {
-            Store.putInt("mfx_lim_th", v);
-            Store.putBool("mfx_lim", true);
-            MusicFx.apply();
+        r1.addView(knobBox(T.t("Limiter"), 0xFFF97316, -120, 0, -10, fx.limiterTh(), false, "", (v, d) -> {
+            Store.putInt(fx.k("lim_th"), v);
+            Store.putBool(fx.k("lim"), true);
+            fx.apply();
         }, 96), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        r1.addView(knobBox(T.t("Stereo width"), 0xFF06B6D4, 0, 100, 0, Store.getInt("mfx_virt", 0) / 10, false, "%", (v, d) -> {
-            Store.putInt("mfx_virt", v * 10);
-            MusicFx.apply();
+        r1.addView(knobBox(T.t("Stereo width"), 0xFF06B6D4, 0, 100, 0, Store.getInt(fx.k("virt"), 0) / 10, false, "%", (v, d) -> {
+            Store.putInt(fx.k("virt"), v * 10);
+            fx.apply();
         }, 96), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        r1.addView(knobBox(T.t("Loudness"), 0xFFD946EF, 0, 100, 0, Store.getInt("mfx_loud", 0) / 10, false, "%", (v, d) -> {
-            Store.putInt("mfx_loud", v * 10);
-            MusicFx.apply();
+        r1.addView(knobBox(T.t("Loudness"), 0xFFD946EF, 0, 100, 0, Store.getInt(fx.k("loud"), 0) / 10, false, "%", (v, d) -> {
+            Store.putInt(fx.k("loud"), v * 10);
+            fx.apply();
         }, 96), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         box.addView(r1);
-        Button lim = chip(MusicFx.limiterOn() ? "check" : "x", T.t("Limiter") + ": " + T.t(MusicFx.limiterOn() ? "On" : "Off"), null);
+        Button lim = chip(fx.limiterOn() ? "check" : "x", T.t("Limiter") + ": " + T.t(fx.limiterOn() ? "On" : "Off"), null);
         lim.setOnClickListener(v -> {
-            Store.putBool("mfx_lim", !MusicFx.limiterOn());
-            MusicFx.apply();
+            Store.putBool(fx.k("lim"), !fx.limiterOn());
+            fx.apply();
             showTab(2);
         });
         LinearLayout lr = new LinearLayout(this);
@@ -358,11 +372,12 @@ public class PowerEqActivity extends AppCompatActivity {
 
         box.addView(section(T.t("Reverb")));
         final String[] rv = {"Off", "Small room", "Medium room", "Large room", "Medium hall", "Large hall", "Plate"};
-        box.addView(chipRow(rv, Store.getInt("mfx_rev", 0), i -> {
-            Store.putInt("mfx_rev", i);
-            MusicFx.apply();
+        box.addView(chipRow(rv, Store.getInt(fx.k("rev"), 0), i -> {
+            Store.putInt(fx.k("rev"), i);
+            fx.apply();
             showTab(2);
         }));
+        if (video) return box;                                  // the video player has its own speed setting
         box.addView(section(T.t("Tempo")));
         final float[] sp = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
         String[] sn = {"0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"};
@@ -403,7 +418,7 @@ public class PowerEqActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------------ presets
     private void pickPreset() {
-        final List<String> mine = MusicFx.userPresets();
+        final List<String> mine = fx.userPresets();
         String[] n = new String[MusicFx.PRESETS.length + mine.size()];
         for (int i = 0; i < mine.size(); i++) n[i] = "★ " + mine.get(i);
         for (int i = 0; i < MusicFx.PRESETS.length; i++) n[mine.size() + i] = T.t(MusicFx.PRESETS[i]);
@@ -411,13 +426,13 @@ public class PowerEqActivity extends AppCompatActivity {
             if (w < mine.size()) {
                 final String name = mine.get(w);
                 new UiDialog(this).setTitle(name).setItems(new String[]{T.t("Use"), T.t("Delete")}, (d2, w2) -> {
-                    if (w2 == 0) MusicFx.loadUser(name);
-                    else MusicFx.deleteUser(name);
+                    if (w2 == 0) fx.loadUser(name);
+                    else fx.deleteUser(name);
                     changed();
                     showTab(tab);
                 }).show();
             } else {
-                MusicFx.preset(w - mine.size());
+                fx.preset(w - mine.size());
                 changed();
                 showTab(tab);
             }
@@ -431,7 +446,7 @@ public class PowerEqActivity extends AppCompatActivity {
         new UiDialog(this).setTitle(T.t("Save preset")).setView(e).setPositiveButton(T.t("Save"), (d, w) -> {
             String n = e.getText().toString().trim();
             if (n.isEmpty()) return;
-            MusicFx.saveUser(n);
+            fx.saveUser(n);
             refreshTop();
         }).setNegativeButton(T.t("Cancel"), null).show();
     }
@@ -460,7 +475,7 @@ public class PowerEqActivity extends AppCompatActivity {
 
     private void startSpectrum() {
         stopSpectrum();
-        int s = MusicFx.session();
+        int s = fx.session();
         if (s == 0) return;
         try {
             viz = new Visualizer(s);
@@ -535,6 +550,10 @@ public class PowerEqActivity extends AppCompatActivity {
     }
 
     private void renderMini() {
+        if (mini == null) {                                     // video: no music bar
+            if (viz == null && fx.session() != 0) updateSpectrumHint();
+            return;
+        }
         PhoneMedia.M m = MusicService.current();
         mini.setVisibility(m == null ? View.GONE : View.VISIBLE);
         if (m == null) return;
@@ -543,7 +562,7 @@ public class PowerEqActivity extends AppCompatActivity {
         if (b != null) miniA.setImageBitmap(b);
         else miniA.setImageDrawable(new UiKit.Icon(this, "list-music", 20, Color.WHITE));
         UiKit.setIcon(this, miniP, MusicService.playing() ? "pause" : "play", 20, Color.WHITE);
-        if (viz == null && MusicFx.session() != 0) updateSpectrumHint();
+        if (viz == null && fx.session() != 0) updateSpectrumHint();
     }
 
     @Override

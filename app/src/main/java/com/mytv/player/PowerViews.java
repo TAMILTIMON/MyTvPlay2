@@ -276,6 +276,9 @@ public final class PowerViews {
 
     // ================================================================== response curve + live spectrum
     public static final class EqCurveView extends View {
+        /** Whose EQ curve to draw (music by default). */
+        FxEngine fx;
+
         private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), grid = new Paint(Paint.ANTI_ALIAS_FLAG),
                 bar = new Paint(Paint.ANTI_ALIAS_FLAG), curve = new Paint(Paint.ANTI_ALIAS_FLAG),
                 curveGlow = new Paint(Paint.ANTI_ALIAS_FLAG), under = new Paint(Paint.ANTI_ALIAS_FLAG), dot = new Paint(Paint.ANTI_ALIAS_FLAG),
@@ -341,14 +344,15 @@ public final class PowerViews {
                 c.drawRoundRect(i * bw + bw * 0.22f, mid - bh / 2, (i + 1) * bw - bw * 0.22f, mid + bh / 2, bw * 0.3f, bw * 0.3f, bar);
             }
             // response curve
-            int[] eff = MusicFx.effective();
-            boolean on = MusicFx.on();
+            FxEngine e = fx == null ? MusicFx.M : fx;
+            int[] eff = e.effective();
+            boolean on = e.on();
             p.reset();
             fillPath.reset();
             float maxDb = 15f;
             for (int i = 0; i <= 100; i++) {
                 float hz = (float) (20 * Math.pow(1000, i / 100.0));
-                float db = on ? MusicFx.responseDb(hz, eff) : 0;
+                float db = on ? e.responseDb(hz, eff) : 0;
                 float x = xOf(hz, w), y = mid - Math.max(-maxDb, Math.min(maxDb, db)) / maxDb * (h / 2 - dp(getContext(), 8));
                 if (i == 0) {
                     p.moveTo(x, y);
@@ -374,7 +378,7 @@ public final class PowerViews {
             // band points
             for (int i = 0; i < 10; i++) {
                 float x = xOf(MusicFx.FREQS[i], w);
-                float db = on ? MusicFx.responseDb(MusicFx.FREQS[i], eff) : 0;
+                float db = on ? e.responseDb(MusicFx.FREQS[i], eff) : 0;
                 float y = mid - Math.max(-maxDb, Math.min(maxDb, db)) / maxDb * (h / 2 - dp(getContext(), 8));
                 c.drawCircle(x, y, dp(getContext(), 3), dot);
             }
