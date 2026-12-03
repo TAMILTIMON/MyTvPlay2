@@ -127,7 +127,7 @@ final class CrashLog {
         sb.append("(No Java error — usually a crash inside the video engine, or Android stopping the app.)\n");
         String why = exitReason(c);
         if (!why.isEmpty()) sb.append("\nAndroid says: ").append(why).append('\n');
-        sb.append("\n--- Recent log ---\n").append(logcat(600));
+        sb.append("\n--- Recent log ---\n").append(logcat(3000));
         record(player ? "Closed while playing" : "Closed unexpectedly", sb.toString());
     }
 
@@ -136,9 +136,17 @@ final class CrashLog {
         if (Build.VERSION.SDK_INT < 30) return "";
         try {
             android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
-            java.util.List<android.app.ApplicationExitInfo> l = am.getHistoricalProcessExitReasons(c.getPackageName(), 0, 1);
+            java.util.List<android.app.ApplicationExitInfo> l = am.getHistoricalProcessExitReasons(c.getPackageName(), 0, 15);
             if (l == null || l.isEmpty()) return "";
-            android.app.ApplicationExitInfo i = l.get(0);
+            // The list also has the browser's page-engine helpers ("isolated" processes); the app itself is the one named like the package.
+            android.app.ApplicationExitInfo i = null;
+            for (android.app.ApplicationExitInfo x : l) {
+                if (c.getPackageName().equals(x.getProcessName())) {
+                    i = x;
+                    break;
+                }
+            }
+            if (i == null) return "";
             String[] names = {"unknown", "exit itself", "signaled", "low memory", "crash", "native crash", "not responding (ANR)",
                     "initialization failure", "permission change", "excessive resource use", "user requested", "user stopped",
                     "dependency died", "other", "freezer", "package state change", "package updated"};
@@ -172,6 +180,7 @@ final class CrashLog {
             BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
             String line;
             while ((line = br.readLine()) != null) {
+                if (line.contains("Davey!") || line.contains("Choreographer") && line.contains("Skipped")) continue;   // screen-timing noise
                 sb.append(line).append('\n');
                 if (sb.length() > 60000) sb.delete(0, sb.length() - 50000);   // keep the newest part
             }

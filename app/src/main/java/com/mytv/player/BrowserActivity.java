@@ -1168,6 +1168,19 @@ public class BrowserActivity extends AppCompatActivity {
                 checkApp(url);                                         // Open in app?
             }
 
+            /**
+             * The page's engine (renderer) crashed or Android closed it to free memory.
+             * Without this, Android closes the whole app. Now only that tab is rebuilt.
+             */
+            @Override
+            public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) {
+                final boolean crashed = Build.VERSION.SDK_INT >= 26 && d != null && d.didCrash();
+                CrashLog.record("Browser page engine " + (crashed ? "crashed" : "closed by Android (memory)"),
+                        String.valueOf(hosts.get(v)));
+                main.post(() -> replaceDeadTab(v, crashed));
+                return true;
+            }
+
             @Override
             public void onPageFinished(WebView v, String url) {
                 
@@ -1525,6 +1538,8 @@ public class BrowserActivity extends AppCompatActivity {
 
         webBox.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        String again = reloadOnOpen.remove(w);                          // a tab rebuilt after its page engine stopped
+        if (again != null) w.loadUrl(again);
         found.clear();
         updateVideos();
         tabsBtn.setText(String.valueOf(tabs.size()));
@@ -1841,6 +1856,59 @@ public class BrowserActivity extends AppCompatActivity {
             privLocked = false;
             updateLock();
         });
+    }
+
+    /** Tabs rebuilt after their page engine stopped: the page loads again when the tab is opened. */
+    private final java.util.Map<WebView, String> reloadOnOpen = new java.util.WeakHashMap<>();
+
+    private void replaceDeadTab(WebView dead, boolean crashed) {
+        if (isFinishing() || isDestroyed()) return;
+        String url = null, title = null;
+        try {
+            url = dead.getUrl();
+            title = dead.getTitle();
+        } catch (Throwable ignored) {
+        }
+        int i = tabs.indexOf(dead);
+        boolean current = dead == web;
+        boolean priv = privTabs.remove(dead);
+        String grp = tabGroup.remove(dead);
+        thumbs.remove(dead);                                           // (not recycled: the tabs screen may still show it)
+        try {
+            if (dead.getParent() instanceof ViewGroup) ((ViewGroup) dead.getParent()).removeView(dead);
+            dead.destroy();
+        } catch (Throwable ignored) {
+        }
+        if (current) web = null;
+        if (i < 0) return;
+
+        WebView w = new BgWebView(this);
+        if (priv) {
+            BrowserPrefs.isolate(w);
+            privTabs.add(w);
+        }
+        configure(w);
+        tabs.set(i, w);
+        if (grp != null) tabGroup.put(w, grp);
+        if (url != null && url.startsWith("http")) {
+            if (title != null) w.setTag(title);
+            reloadOnOpen.put(w, url);
+        }
+        if (current) {
+            switchTo(w);
+            String u = reloadOnOpen.remove(w);
+            if (u == null) home();
+            else if (crashed) {                                        // a crash may repeat: ask before loading it again
+                home();
+                final String fu = u;
+                showPrompt("refresh-cw", T.t("This page stopped working and was closed, so ZH Play kept running.") + "\n" + BrowserData.host(u),
+                        new String[]{T.t("Load again")}, new Runnable[]{() -> go(fu)}, 20000);
+            } else {
+                go(u);                                                  // Android freed memory: just load it again
+                UiKit.makeToast(this, T.t("Page reloaded (Android had closed it to free memory)"), Toast.LENGTH_SHORT).show();
+            }
+        }
+        if (tabsView != null) showTabs();
     }
 
     private void newTab(String url) {
