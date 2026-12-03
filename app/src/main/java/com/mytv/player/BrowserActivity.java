@@ -368,6 +368,8 @@ public class BrowserActivity extends AppCompatActivity {
         WgVpn.onChange = () -> main.post(this::updateVpnBar);
         updateVpnBar();
         buildEqFab();
+        BrowserExtras.applyNight(this);                           // Night light
+        swipeTabs();                                              // swipe the address bar to change tab
         MusicFx.onChange = () -> main.post(() -> {
             String js = BrowserMedia.eqCall();
             for (WebView t : tabs) t.evaluateJavascript(js, null);
@@ -620,21 +622,36 @@ public class BrowserActivity extends AppCompatActivity {
         }
         go(st.get(0)[1]);
         for (int i = 1; i < st.size(); i++) newTab(st.get(i)[1]);
+        try {                                                      // tab groups
+            org.json.JSONArray gs = new org.json.JSONArray(Store.getStr("b_tab_groups", "[]"));
+            for (int i = 0; i < gs.length() && i < tabs.size(); i++) {
+                if (!gs.getString(i).isEmpty()) tabGroup.put(tabs.get(i), gs.getString(i));
+            }
+        } catch (Exception ignored) {
+        }
         if (cur >= 0 && cur < tabs.size()) switchTo(tabs.get(cur));
     }
 
     private void saveTabs() {
         List<String[]> l = new ArrayList<>();
+        org.json.JSONArray gs = new org.json.JSONArray();          // tab groups, in the same order
         boolean anyLoaded = false;
         for (WebView t : tabs) {
             String u = t.getUrl();
             if (u != null) anyLoaded = true;
-            if (u != null && u.startsWith("http") && !privTabs.contains(t)) l.add(new String[]{t.getTitle() == null ? "" : t.getTitle(), u});
+            if (u != null && u.startsWith("http") && !privTabs.contains(t)) {
+                l.add(new String[]{t.getTitle() == null ? "" : t.getTitle(), u});
+                gs.put(tabGroup.get(t) == null ? "" : tabGroup.get(t));
+            }
         }
         // Tabs that haven't loaded yet (start-up) must not wipe the last saved set.
         if (!anyLoaded && !tabs.isEmpty()) return;
-        if (Store.getBool("b_private", false)) l.clear();
+        if (Store.getBool("b_private", false)) {
+            l.clear();
+            gs = new org.json.JSONArray();
+        }
         BrowserData.saveTabs(l, Math.max(0, tabs.indexOf(web)));
+        Store.putStr("b_tab_groups", gs.toString());
     }
 
     // ---------------------------------------------------------------- media on pages: background play, EQ button
@@ -1148,6 +1165,7 @@ public class BrowserActivity extends AppCompatActivity {
                 updateVideos();
                 updateOmni();
                 updateShield();
+                checkApp(url);                                         // Open in app?
             }
 
             @Override
@@ -1167,6 +1185,7 @@ public class BrowserActivity extends AppCompatActivity {
                     addHistory(v.getTitle(), url);
                 }
                 injectMedia(v);
+                passwordsOnPage(v, url);
                 saveTabs();
                 String h = hosts.get(v);
                 if (Shield.enabled() && !Shield.siteOff(h)) {
@@ -1317,6 +1336,12 @@ public class BrowserActivity extends AppCompatActivity {
                 main.post(BrowserActivity.this::updateShield);
             }
         }, "TamilShield");
+        web.addJavascriptInterface(new Object() {                     // Saved passwords: a log-in form was sent
+            @android.webkit.JavascriptInterface
+            public void seen(final String u, final String p, final String h) {
+                main.post(() -> onLoginSeen(web, u, p, h));
+            }
+        }, "ZHPass");
         web.addJavascriptInterface(new Object() {
             @android.webkit.JavascriptInterface
             public void state(final boolean playing, final String title, final boolean video, final boolean has, final double pos, final double dur) {
@@ -1504,6 +1529,315 @@ public class BrowserActivity extends AppCompatActivity {
         updateOmni();
         updateShield();
         w.requestFocus();
+        updateLock();                                              // locked private tab?
+    }
+
+    // ================================================================ Browser Part 2: tab groups, prompts, passwords, apps, swipe, lock
+    private final java.util.Map<WebView, String> tabGroup = new java.util.WeakHashMap<>();
+    private String tabFilter;                                         // tabs screen: show one group
+    private final java.util.Set<WebView> imgOn = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<WebView, Boolean>());
+    private boolean privLocked;
+    private long stoppedAt;
+    private FrameLayout lockCover;
+    private LinearLayout promptBar;
+    private final Runnable hidePromptRun = this::hidePrompt;
+    private final java.util.Set<String> appAsked = new java.util.HashSet<>();
+    private String[] pwSeen;                                          // host, user, password of the last log-in form sent
+    private final Runnable pwOffer = this::offerSavePassword;
+    private String fillOfferedFor = "";
+    private long fillOfferedAt;
+
+    private interface Named {
+        void name(String n);
+    }
+
+    // ---- tab groups
+    private java.util.List<String> groupNames() {
+        java.util.LinkedHashSet<String> g = new java.util.LinkedHashSet<>();
+        for (WebView x : tabs) if (tabGroup.get(x) != null) g.add(tabGroup.get(x));
+        return new ArrayList<>(g);
+    }
+
+    private void groupMenu(final WebView w) {
+        final java.util.List<String> gl = groupNames();
+        List<String> items = new ArrayList<>();
+        for (String g : gl) items.add(g + (g.equals(tabGroup.get(w)) ? "  (" + T.t("this tab") + ")" : ""));
+        items.add("+ " + T.t("New group…"));
+        if (tabGroup.get(w) != null) items.add(T.t("Remove from group"));
+        new UiDialog(this).setTitle(T.t("Put this tab in a group")).setItems(items.toArray(new String[0]), (d, k) -> {
+            if (k < gl.size()) tabGroup.put(w, gl.get(k));
+            else if (k == gl.size()) {
+                askGroupName(null, n -> {
+                    tabGroup.put(w, n);
+                    saveTabs();
+                    if (tabsView != null) showTabs();
+                });
+                return;
+            } else tabGroup.remove(w);
+            saveTabs();
+            if (tabsView != null) showTabs();
+        }).show();
+    }
+
+    private void askGroupName(String old, final Named cb) {
+        final EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setHint(T.t("Group name (Movies, Work, Shopping…)"));
+        e.setTextColor(Ui.TEXT);
+        e.setHintTextColor(Ui.DIM);
+        if (old != null) e.setText(old);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 6), Ui.dp(this, 20), 0);
+        box.addView(e, new LinearLayout.LayoutParams(-1, -2));
+        new UiDialog(this).setTitle(T.t(old == null ? "New group" : "Rename group")).setView(box)
+                .setPositiveButton(T.t("OK"), (d, w) -> {
+                    String n = e.getText().toString().trim();
+                    if (!n.isEmpty()) cb.name(n.length() > 24 ? n.substring(0, 24) : n);
+                }).setNegativeButton(T.t("Cancel"), null).show();
+    }
+
+    private void groupOptions(final String g) {
+        new UiDialog(this).setTitle(g).setItems(new String[]{T.t("Rename group"), T.t("Ungroup (keep the tabs)"), T.t("Close all tabs in this group")}, (d, k) -> {
+            if (k == 0) {
+                askGroupName(g, n -> {
+                    for (WebView x : tabs) if (g.equals(tabGroup.get(x))) tabGroup.put(x, n);
+                    if (g.equals(tabFilter)) tabFilter = n;
+                    saveTabs();
+                    showTabs();
+                });
+                return;
+            }
+            if (k == 1) {
+                for (WebView x : tabs) if (g.equals(tabGroup.get(x))) tabGroup.remove(x);
+            } else {
+                for (WebView x : new ArrayList<>(tabs)) if (g.equals(tabGroup.get(x))) closeTab(x);
+            }
+            tabFilter = null;
+            saveTabs();
+            showTabs();
+        }).show();
+    }
+
+    // ---- small card at the bottom of the page: "Save password?", "Open in app?"
+    private void showPrompt(String icon, String text, String[] labels, final Runnable[] acts, long ms) {
+        hidePrompt();
+        promptBar = new LinearLayout(this);
+        promptBar.setOrientation(LinearLayout.VERTICAL);
+        promptBar.setBackground(Ui.card(this, Ui.SOLID, Ui.STROKE, 18));
+        promptBar.setElevation(Ui.dp(this, 10));
+        promptBar.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10));
+        promptBar.setClickable(true);
+        LinearLayout r1 = new LinearLayout(this);
+        r1.setGravity(Gravity.CENTER_VERTICAL);
+        r1.addView(UiKit.icon(this, icon, 20, Ui.ACCENT), new LinearLayout.LayoutParams(Ui.dp(this, 26), Ui.dp(this, 26)));
+        TextView t = Ui.text(this, 14, Ui.TEXT, false);
+        t.setText(text);
+        t.setMaxLines(3);
+        t.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 6), 0);
+        r1.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        r1.addView(UiKit.closeButton(this, v -> hidePrompt()), new LinearLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 30)));
+        promptBar.addView(r1);
+        LinearLayout r2 = new LinearLayout(this);
+        r2.setGravity(Gravity.END);
+        r2.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 4), 0);
+        for (int i = 0; i < labels.length; i++) {
+            final Runnable act = acts[i];
+            Button b = Ui.button(this, labels[i], i == labels.length - 1);
+            b.setOnClickListener(v -> {
+                hidePrompt();
+                act.run();
+            });
+            LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 40));
+            bl.setMargins(Ui.dp(this, 8), 0, 0, 0);
+            r2.addView(b, bl);
+        }
+        promptBar.addView(r2);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        int m = Ui.dp(this, 10);
+        lp.setMargins(m, m, m, m);
+        if (getResources().getConfiguration().screenWidthDp >= 600) lp.width = Ui.dp(this, 460);
+        webBox.addView(promptBar, lp);
+        if (tv) r2.getChildAt(r2.getChildCount() - 1).requestFocus();
+        main.removeCallbacks(hidePromptRun);
+        main.postDelayed(hidePromptRun, ms);
+    }
+
+    private void hidePrompt() {
+        main.removeCallbacks(hidePromptRun);
+        if (promptBar != null) webBox.removeView(promptBar);
+        promptBar = null;
+    }
+
+    // ---- saved passwords
+    private void onLoginSeen(WebView v, String u, String p, String h) {
+        if (!BrowserPasswords.enabled() || p == null || p.isEmpty() || privTabs.contains(v) || Store.getBool("b_private", false)) return;
+        String top = hosts.get(v);
+        if (top == null || h == null) return;
+        if (!BrowserPasswords.bare(top).equals(BrowserPasswords.bare(h.replaceFirst(":\\d+$", "")))) return;   // only the page's own form
+        if (BrowserPasswords.never(top) || BrowserPasswords.known(top, u == null ? "" : u, p)) return;
+        pwSeen = new String[]{top, u == null ? "" : u, p};
+        main.removeCallbacks(pwOffer);
+        main.postDelayed(pwOffer, 2500);                              // waits until typing / clicking has finished
+    }
+
+    private void offerSavePassword() {
+        final String[] s = pwSeen;
+        pwSeen = null;
+        if (s == null || isFinishing()) return;
+        boolean update = false;
+        for (BrowserPasswords.Login x : BrowserPasswords.forHost(s[0])) if (x.user.equals(s[1])) update = true;
+        showPrompt("key-round", T.t(update ? "Update the saved password?" : "Save password?") + "\n"
+                        + BrowserPasswords.bare(s[0]) + (s[1].isEmpty() ? "" : " · " + s[1]),
+                new String[]{T.t("Never"), T.t(update ? "Update" : "Save")},
+                new Runnable[]{() -> {
+                    BrowserPasswords.setNever(s[0], true);
+                    UiKit.makeToast(this, T.t("Passwords won't be saved for this site"), Toast.LENGTH_SHORT).show();
+                }, () -> UiKit.makeToast(this, BrowserPasswords.save(s[0], s[1], s[2])
+                        ? "✓ " + T.t("Password saved — fingerprint protected") : T.t("Can't save passwords on this Android version"),
+                        Toast.LENGTH_SHORT).show()}, 20000);
+    }
+
+    private void passwordsOnPage(final WebView v, String url) {
+        if (!BrowserPasswords.enabled() || url == null || !url.startsWith("http")) return;
+        if (!privTabs.contains(v) && !Store.getBool("b_private", false)) v.evaluateJavascript(BrowserPasswords.WATCH_JS, null);
+        if (v != web || !url.startsWith("https")) return;            // offer filling only on secure pages
+        final String h = hosts.get(v);
+        final List<BrowserPasswords.Login> l = BrowserPasswords.forHost(h);
+        if (l.isEmpty()) return;
+        if (BrowserPasswords.bare(h).equals(fillOfferedFor) && System.currentTimeMillis() - fillOfferedAt < 60000) return;
+        v.evaluateJavascript(BrowserPasswords.HAS_FORM_JS, r -> {
+            if (!"true".equals(r) || v != web) return;
+            fillOfferedFor = BrowserPasswords.bare(h);
+            fillOfferedAt = System.currentTimeMillis();
+            showPrompt("key-round", T.t("Fill your saved password?") + "\n" + BrowserPasswords.bare(h) + " · "
+                            + (l.size() == 1 ? l.get(0).user : l.size() + " " + T.t("accounts")),
+                    new String[]{T.t("Fill")}, new Runnable[]{() -> fillNow(v)}, 15000);
+        });
+    }
+
+    private void fillNow(final WebView v) {
+        final String h = hosts.get(v);
+        final List<BrowserPasswords.Login> l = BrowserPasswords.forHost(h);
+        if (l.isEmpty()) {
+            UiKit.makeToast(this, T.t("No saved password for this site"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        BrowserPasswords.Ok pick = () -> {
+            if (l.size() == 1) {
+                doFill(v, h, l.get(0));
+                return;
+            }
+            String[] n = new String[l.size()];
+            for (int i = 0; i < n.length; i++) n[i] = l.get(i).user.isEmpty() ? T.t("(no user name)") : l.get(i).user;
+            new UiDialog(this).setTitle(T.t("Which account?")).setItems(n, (d, k) -> doFill(v, h, l.get(k))).show();
+        };
+        if (BrowserPasswords.askAuth()) BrowserPasswords.auth(this, T.t("Fill password"), pick);
+        else pick.ok();
+    }
+
+    private void doFill(WebView v, String h, BrowserPasswords.Login x) {
+        if (h == null || !h.equals(hosts.get(v))) return;             // the page changed meanwhile: never fill another site
+        v.evaluateJavascript(BrowserPasswords.fillJs(x.user, x.password()), r -> {
+            if (!"true".equals(r)) UiKit.makeToast(this, T.t("No password box on this page"), Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    // ---- open links in apps (Ask)
+    private void checkApp(String url) {
+        if (BrowserExtras.appsMode() != BrowserExtras.APPS_ASK || tv || url == null || !url.startsWith("http") || privTabs.contains(web)) return;
+        String h = BrowserData.host(url);
+        if (appAsked.contains(h)) return;
+        final String[] app = BrowserExtras.appFor(this, url);
+        if (app == null) return;
+        appAsked.add(h);
+        final String u = url;
+        showPrompt("external-link", T.t("Open in the app?") + "\n" + app[1], new String[]{T.t("Open")},
+                new Runnable[]{() -> BrowserExtras.openInApp(this, web.getUrl() == null ? u : web.getUrl(), app[0])}, 7000);
+    }
+
+    // ---- swipe the address bar left / right: next / previous tab
+    private void swipeTabs() {
+        if (tv || bar == null) return;
+        final android.view.GestureDetector gd = new android.view.GestureDetector(this, new android.view.GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onFling(android.view.MotionEvent e1, android.view.MotionEvent e2, float vx, float vy) {
+                if (e1 == null || !Store.getBool("b_swipe_tabs", true) || bar.hasFocus() || tabs.size() < 2) return false;
+                float dx = e2.getX() - e1.getX();
+                if (Math.abs(dx) < Ui.dp(BrowserActivity.this, 50) || Math.abs(vx) < 2 * Math.abs(vy)) return false;
+                int i = (tabs.indexOf(web) + (dx < 0 ? 1 : -1) + tabs.size()) % tabs.size();
+                switchTo(tabs.get(i));
+                UiKit.makeToast(BrowserActivity.this, T.t("Tab") + " " + (i + 1) + " / " + tabs.size(), Toast.LENGTH_SHORT).show();
+                return true;
+            }
+        });
+        bar.setOnTouchListener((v, e) -> {
+            if (gd.onTouchEvent(e)) {
+                android.view.MotionEvent c = android.view.MotionEvent.obtain(e);
+                c.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                v.onTouchEvent(c);                                    // so the bar doesn't open the keyboard
+                c.recycle();
+                return true;
+            }
+            return false;
+        });
+    }
+
+    // ---- lock private tabs when you come back to the browser
+    @Override
+    protected void onStop() {
+        super.onStop();
+        stoppedAt = System.currentTimeMillis();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (stoppedAt > 0 && Store.getBool("b_priv_lock", false) && !privTabs.isEmpty()
+                && System.currentTimeMillis() - stoppedAt > 5000) privLocked = true;
+        stoppedAt = 0;
+        updateLock();
+    }
+
+    private void updateLock() {
+        if (webBox == null) return;
+        boolean priv = web != null && privTabs.contains(web);
+        if (priv && Store.getBool("b_priv_secure", true)) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        if (privTabs.isEmpty()) privLocked = false;
+        if (!(privLocked && priv)) {
+            if (lockCover != null) lockCover.setVisibility(View.GONE);
+            return;
+        }
+        if (lockCover == null) {
+            lockCover = new FrameLayout(this);
+            lockCover.setBackgroundColor(Ui.BG);
+            lockCover.setClickable(true);
+            LinearLayout c = new LinearLayout(this);
+            c.setOrientation(LinearLayout.VERTICAL);
+            c.setGravity(Gravity.CENTER_HORIZONTAL);
+            c.addView(UiKit.icon(this, "lock-keyhole", 44, Ui.ACCENT), new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56)));
+            TextView t = Ui.text(this, 17, Ui.TEXT, true);
+            t.setText(T.t("Private tabs are locked"));
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 16));
+            c.addView(t);
+            Button b = Ui.button(this, T.t("Unlock"), true);
+            b.setOnClickListener(v -> unlockPrivate());
+            c.addView(b, new LinearLayout.LayoutParams(Ui.dp(this, 180), Ui.dp(this, 46)));
+            lockCover.addView(c, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+            webBox.addView(lockCover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        lockCover.setVisibility(View.VISIBLE);
+        lockCover.bringToFront();
+        if (tv) lockCover.post(() -> ((ViewGroup) lockCover.getChildAt(0)).getChildAt(2).requestFocus());
+    }
+
+    private void unlockPrivate() {
+        BrowserPasswords.auth(this, T.t("Unlock private tabs"), () -> {
+            privLocked = false;
+            updateLock();
+        });
     }
 
     private void newTab(String url) {
@@ -1532,6 +1866,8 @@ public class BrowserActivity extends AppCompatActivity {
     }
 
     private void closeTab(WebView w) {
+        if (!privTabs.contains(w)) BrowserExtras.closed(w.getTitle(), w.getUrl());   // Recently closed tabs
+        tabGroup.remove(w);
         if (tabs.size() <= 1) {
             w.loadUrl("about:blank");
             home();
@@ -2117,7 +2453,21 @@ public class BrowserActivity extends AppCompatActivity {
                 {"qr-code", T.t("Page QR code"), (Runnable) () -> BrowserTools.showQr(this, web.getUrl())},        // 33
                 {"scan-line", T.t("Scan QR code"), (Runnable) () -> BrowserTools.scanQr(this, this::go)},          // 34
                 {"scroll-text", T.t("Long screenshot"), (Runnable) () -> BrowserTools.longScreenshot(this, web)},  // 35
-                {"mic", T.t("Voice search"), (Runnable) this::voiceSearch}                                         // 36
+                {"mic", T.t("Voice search"), (Runnable) this::voiceSearch},                                        // 36
+                {"history", T.t("Recently closed tabs"), (Runnable) () -> BrowserExtras.recentlyClosed(this, this::newTab)}, // 37
+                {"key-round", T.t("Saved passwords"), (Runnable) () -> BrowserPasswords.manager(this)},           // 38
+                {"key-round", T.t("Fill saved password"), (Runnable) () -> fillNow(web)},                        // 39
+                {"sunset", T.t("Night light"), (Runnable) () -> BrowserExtras.nightDialog(this)},                // 40
+                {"image", T.t("Load images on this tab"), (Runnable) () -> {                                      // 41
+                    imgOn.add(web);
+                    web.getSettings().setBlockNetworkImage(false);
+                }},
+                {"external-link", T.t("Open in app"), (Runnable) () -> {                                          // 42
+                    String u = web.getUrl();
+                    String[] app = BrowserExtras.appFor(this, u);
+                    if (app == null || !BrowserExtras.openInApp(this, u, app[0]))
+                        UiKit.makeToast(this, T.t("No app on this phone opens this page"), Toast.LENGTH_SHORT).show();
+                }}
         };
 
         LinearLayout quick = new LinearLayout(this);
@@ -2185,6 +2535,10 @@ public class BrowserActivity extends AppCompatActivity {
                 {33, T.t("Page QR code"), T.t("Open this page on another phone"), -1, false},
                 {34, T.t("Scan QR code"), null, -1, false},
                 {36, T.t("Voice search"), null, -1, false},
+                {42, T.t("Open in app"), cur == null || BrowserExtras.appFor(this, cur) == null ? T.t("No app for this page")
+                        : BrowserExtras.appFor(this, cur)[1], -1, false},
+                {39, T.t("Fill saved password"), cur == null ? null : BrowserPasswords.forHost(hosts.get(web)).size() + " " + T.t("saved for this site"), -1, false},
+                {41, T.t("Load images on this tab"), T.t("Images:") + " " + BrowserExtras.imagesLabel(), -1, false},
                 {"§", T.t("Privacy & security")},
                 {25, T.t("New private tab"), T.t("No history; own cookies, deleted when closed"), -1, false},
                 {1, T.t("Private mode (all tabs)"), T.t("No history is saved"), priv ? 1 : 0, false},
@@ -2194,6 +2548,9 @@ public class BrowserActivity extends AppCompatActivity {
                 {18, T.t("Clear data"), T.t("History, cookies, cache"), -1, true},
                 {"§", T.t("Browser")},
                 {26, T.t("Browser settings"), T.t("Search engine, cookies, site data, downloads, history, clear on exit"), -1, false},
+                {37, T.t("Recently closed tabs"), BrowserExtras.closedList().size() + "", -1, false},
+                {38, T.t("Saved passwords"), T.t("Fingerprint protected"), -1, false},
+                {40, T.t("Night light"), T.t(BrowserExtras.nightOn() ? "On" : "Off"), -1, false},
                 {2, T.t("Downloads"), T.t("Open, share, retry, delete each file"), -1, false},
                 {8, T.t("History"), null, -1, false},
                 {"§", T.t("Customize")},
@@ -2277,7 +2634,9 @@ public class BrowserActivity extends AppCompatActivity {
                 continue;
             }
             if (i == 15 && tv) continue;
-            if (tv && (i == 34 || i == 35 || i == 32)) continue;      // need a camera / printing / big memory: phone only
+            if (tv && (i == 34 || i == 35 || i == 32 || i == 42)) continue;
+            if (i == 41 && !BrowserExtras.blockImages(this)) continue;   // only when images are being blocked
+            if (i == 39 && (cur == null || BrowserPasswords.forHost(hosts.get(web)).isEmpty())) continue;      // need a camera / printing / big memory: phone only
             final Runnable run = (Runnable) it[i][2];
             final boolean isToggle = (Integer) sct[3] >= 0;
             list.addView(UiRows.row(this, (String) it[i][0], (String) sct[1], (String) sct[2], (Integer) sct[3], (Boolean) sct[4], v -> {
@@ -2347,23 +2706,80 @@ public class BrowserActivity extends AppCompatActivity {
 
         Button closeAll = Ui.button(this, T.t("Close all"), false);
         closeAll.setOnClickListener(v -> {
+            if (tabFilter != null) {                                 // a group is shown: close just that group
+                for (WebView x : new ArrayList<>(tabs)) if (tabFilter.equals(tabGroup.get(x))) closeTab(x);
+                tabFilter = null;
+                showTabs();
+                return;
+            }
             while (tabs.size() > 1) closeTab(tabs.get(tabs.size() - 1));
             home();
             root.removeView(tabsView);
             tabsView = null;
         });
+        top.addView(navBtn("history", v -> BrowserExtras.recentlyClosed(this, u -> {   // Recently closed tabs
+            root.removeView(tabsView);
+            tabsView = null;
+            newTab(u);
+        })));
         top.addView(closeAll);
 
         Button add = Ui.button(this, "＋ " + T.t("New tab"), true);
         add.setOnClickListener(v -> {
             root.removeView(tabsView);
             tabsView = null;
+            String grp = tabFilter;
             newTab(null);
+            if (grp != null) tabGroup.put(web, grp);                 // new tab inside the shown group
         });
         LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 40));
         al.setMargins(Ui.dp(this, 8), 0, 0, 0);
         top.addView(add, al);
         col.addView(top);
+
+        // Tab groups: All · each group (long-press a tab to put it in a group)
+        java.util.LinkedHashSet<String> groups = new java.util.LinkedHashSet<>();
+        for (WebView x : tabs) if (tabGroup.get(x) != null) groups.add(tabGroup.get(x));
+        if (tabFilter != null && !groups.contains(tabFilter)) tabFilter = null;
+        final List<WebView> shown = new ArrayList<>();
+        for (WebView x : tabs) if (tabFilter == null || tabFilter.equals(tabGroup.get(x))) shown.add(x);
+        if (!groups.isEmpty()) {
+            LinearLayout chips = new LinearLayout(this);
+            chips.setPadding(0, Ui.dp(this, 10), 0, 0);
+            List<String> names = new ArrayList<>();
+            names.add(null);
+            names.addAll(groups);
+            for (final String gname : names) {
+                int n = 0;
+                for (WebView x : tabs) if (gname == null || gname.equals(tabGroup.get(x))) n++;
+                TextView c = Ui.text(this, 13, Ui.TEXT, gname == null ? tabFilter == null : gname.equals(tabFilter));
+                c.setText((gname == null ? T.t("All") : "● " + gname) + "  " + n);
+                if (gname != null) {
+                    android.text.SpannableString sp = new android.text.SpannableString(c.getText());
+                    sp.setSpan(new android.text.style.ForegroundColorSpan(BrowserExtras.groupColor(gname)), 0, 1, 0);
+                    c.setText(sp);
+                }
+                boolean on = gname == null ? tabFilter == null : gname.equals(tabFilter);
+                c.setBackground(Ui.card(this, on ? Ui.FIELD : Ui.BG, on ? Ui.ACCENT : Ui.STROKE, 18));
+                c.setPadding(Ui.dp(this, 14), Ui.dp(this, 7), Ui.dp(this, 14), Ui.dp(this, 7));
+                c.setFocusable(true);
+                c.setOnClickListener(v -> {
+                    tabFilter = gname;
+                    showTabs();
+                });
+                if (gname != null) c.setOnLongClickListener(v -> {
+                    groupOptions(gname);
+                    return true;
+                });
+                LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cl.setMargins(0, 0, Ui.dp(this, 8), 0);
+                chips.addView(c, cl);
+            }
+            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            hs.addView(chips);
+            col.addView(hs);
+        }
 
         android.widget.GridView g = new android.widget.GridView(this);
         g.setNumColumns(tv ? 4 : 2);
@@ -2376,12 +2792,12 @@ public class BrowserActivity extends AppCompatActivity {
         g.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
 
         g.setAdapter(new android.widget.BaseAdapter() {
-            public int getCount() { return tabs.size(); }
-            public Object getItem(int p) { return tabs.get(p); }
+            public int getCount() { return shown.size(); }
+            public Object getItem(int p) { return shown.get(p); }
             public long getItemId(int p) { return p; }
             public View getView(int p, View cv, ViewGroup parent) {
                 final int pos = p;
-                final WebView w = tabs.get(pos);
+                final WebView w = shown.get(pos);
 
                 LinearLayout card = new LinearLayout(BrowserActivity.this);
                 card.setOrientation(LinearLayout.VERTICAL);
@@ -2394,13 +2810,21 @@ public class BrowserActivity extends AppCompatActivity {
                     tabsView = null;
                     switchTo(w);
                 });
+                card.setOnLongClickListener(v -> {                    // tab groups
+                    groupMenu(w);
+                    return true;
+                });
 
                 LinearLayout head = new LinearLayout(BrowserActivity.this);
                 head.setGravity(Gravity.CENTER_VERTICAL);
                 TextView t = Ui.text(BrowserActivity.this, 12, Ui.TEXT, true);
                 String title = w.getTitle();
-                t.setText((privTabs.contains(w) ? "🕶 " + T.t("Private") + " · " : "")
+                String grp = tabGroup.get(w);
+                android.text.SpannableString st = new android.text.SpannableString((grp != null ? "● " : "")
+                        + (privTabs.contains(w) ? "🕶 " + T.t("Private") + " · " : "")
                         + (title == null || title.isEmpty() || isStartPage(w.getUrl()) ? T.t("New tab") : title));
+                if (grp != null) st.setSpan(new android.text.style.ForegroundColorSpan(BrowserExtras.groupColor(grp)), 0, 1, 0);
+                t.setText(st);
                 t.setSingleLine(true);
                 t.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 t.setPadding(Ui.dp(BrowserActivity.this, 4), 0, 0, 0);
@@ -2421,7 +2845,8 @@ public class BrowserActivity extends AppCompatActivity {
                 pic.setClickable(false);
 
                 Bitmap b = thumbs.get(w);
-                if (b != null && !b.isRecycled()) pic.setImageBitmap(b);
+                if (privLocked && privTabs.contains(w)) pic.setImageDrawable(new UiKit.Icon(BrowserActivity.this, "lock-keyhole", 32, Ui.DIM));
+                else if (b != null && !b.isRecycled()) pic.setImageBitmap(b);
                 else pic.setImageDrawable(new UiKit.Icon(BrowserActivity.this, "globe", 32, Ui.DIM));
 
                 LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(BrowserActivity.this, tv ? 120 : 170));
@@ -2435,7 +2860,11 @@ public class BrowserActivity extends AppCompatActivity {
         g.setOnItemClickListener((pa, v, pos, id) -> {
             root.removeView(tabsView);
             tabsView = null;
-            switchTo(tabs.get(pos));
+            switchTo(shown.get(pos));
+        });
+        g.setOnItemLongClickListener((pa, v, pos, id) -> {          // TV remote: long OK
+            groupMenu(shown.get(pos));
+            return true;
         });
 
         col.addView(g, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
@@ -2792,6 +3221,10 @@ public class BrowserActivity extends AppCompatActivity {
         if (isPlayable(u, null)) {
             offer(u, null);
             return true;
+        }
+        if (l.startsWith("http") && BrowserExtras.appsMode() == BrowserExtras.APPS_ALWAYS && !privTabs.contains(web)) {
+            String[] app = BrowserExtras.appFor(this, u);              // Browser settings → Open links in apps: Always
+            if (app != null && BrowserExtras.openInApp(this, u, app[0])) return true;
         }
         if (l.startsWith("http") || l.startsWith("data:") || l.startsWith("about:")) return false;
         try {
@@ -3708,6 +4141,7 @@ public class BrowserActivity extends AppCompatActivity {
             updateVpnBar();
             return;
         }
+        if (BrowserPasswords.onResult(req, res)) return;           // fingerprint / screen lock answer
         if (req == 73) {
             if (res == RESULT_OK && data != null && data.getData() != null) {
                 try {
@@ -3747,7 +4181,11 @@ public class BrowserActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        for (WebView t : tabs) BrowserPrefs.apply(t, privTabs.contains(t));
+        for (WebView t : tabs) {
+            BrowserPrefs.apply(t, privTabs.contains(t));
+            if (imgOn.contains(t)) t.getSettings().setBlockNetworkImage(false);   // "Load images" on this tab
+        }
+        BrowserExtras.applyNight(this);
         updateVpnBar();
         resumeMediaForPip();
     }
@@ -3860,6 +4298,7 @@ public class BrowserActivity extends AppCompatActivity {
         saveTabs();
         if (isFinishing()) {
             BrowserTools.stopAloud();
+            BrowserExtras.forget(this);
             BrowserPrefs.clearOnExit(this, web);                    // Browser settings → Clear when leaving
             if (!privTabs.isEmpty()) {
                 for (WebView t : privTabs) try {

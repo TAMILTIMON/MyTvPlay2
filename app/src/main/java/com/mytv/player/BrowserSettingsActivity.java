@@ -24,7 +24,7 @@ import java.util.Set;
  */
 public class BrowserSettingsActivity extends Activity {
     static final String EXTRA_SECTION = "section";
-    static final int SEC_GENERAL = 0, SEC_PRIVACY = 1, SEC_SITES = 2, SEC_HISTORY = 3, SEC_DOWNLOADS = 4, SEC_PRIVATE = 5, SEC_EXIT = 6;
+    static final int SEC_GENERAL = 0, SEC_PRIVACY = 1, SEC_SITES = 2, SEC_HISTORY = 3, SEC_DOWNLOADS = 4, SEC_PRIVATE = 5, SEC_EXIT = 6, SEC_PASSWORDS = 7;
     private static final int REQ_LIBRARY = 81;
 
     static void open(Activity a, int section) {
@@ -33,7 +33,7 @@ public class BrowserSettingsActivity extends Activity {
 
     private LinearLayout body;
     private ScrollView scroll;
-    private final View[] sections = new View[7];
+    private final View[] sections = new View[8];
 
     private int dp(float v) {
         return Ui.dp(this, v);
@@ -187,6 +187,17 @@ public class BrowserSettingsActivity extends Activity {
             if (lc[i].equalsIgnoreCase(BrowserTools.translateLang())) ls = i;
         }
         final int ls0 = ls;
+        toggle(T.t("Swipe to change tab"), T.t("Swipe the address bar left or right"), "b_swipe_tabs", true, null);
+        row(T.t("Open links in apps"), T.t("YouTube, Instagram, Maps… when the app is installed"),
+                T.t(new String[]{"Ask", "Always", "Never"}[Math.max(0, Math.min(2, BrowserExtras.appsMode()))]),
+                v -> choose(T.t("Open links in apps"), new String[]{T.t("Ask"), T.t("Always"), T.t("Never")}, BrowserExtras.appsMode(),
+                        i -> Store.putInt("b_apps", i)));
+        row(T.t("Night light"), T.t("Warm colour over pages — easier on the eyes at night"),
+                BrowserExtras.nightOn() ? BrowserExtras.nightLevel() + " %" : T.t("Off"), v -> BrowserExtras.nightDialog(this, this::draw));
+        row(T.t("Images"), T.t("Block pictures to save data and load faster"), BrowserExtras.imagesLabel(),
+                v -> choose(T.t("Images"), new String[]{T.t("Always show"), T.t("Block on mobile data"), T.t("Never load")},
+                        BrowserExtras.imagesMode(), i -> Store.putInt("b_img", i)));
+        toggle(T.t("Data saver"), T.t("On mobile data: no images, and asks sites for lighter pages"), "b_saver", false, null);
         row(T.t("Translate pages into"), T.t("Menu → Translate page"), BrowserTools.langName(BrowserTools.translateLang()),
                 v -> choose(T.t("Translate pages into"), ln, ls0, i -> Store.putStr("b_tr_lang", lc[i])));
 
@@ -230,6 +241,13 @@ public class BrowserSettingsActivity extends Activity {
                 i -> Store.putBool("b_dl_own", i == 0)));
         toggle(T.t("Wi-Fi only"), T.t("Big downloads wait for Wi-Fi (no mobile data)"), "b_dl_wifi", false, null);
 
+        // ── Passwords
+        section(SEC_PASSWORDS, "key-round", T.t("Passwords"));
+        row(T.t("Saved passwords"), T.t("See, copy, add or delete — fingerprint protected"), BrowserPasswords.all().size() + "",
+                v -> BrowserPasswords.manager(this));
+        toggle(T.t("Offer to save passwords"), T.t("Encrypted with this phone's key store; never in backups"), "b_pw_on", true, null);
+        toggle(T.t("Fingerprint before filling"), T.t("Ask for fingerprint, face or screen lock to fill a password"), "b_pw_auth", true, null);
+
         // ── Private tabs
         section(SEC_PRIVATE, "eye-off", T.t("Private tabs"));
         TextView pi = text(13, Ui.TEXT, false);
@@ -238,6 +256,8 @@ public class BrowserSettingsActivity extends Activity {
                 : T.t("Private tabs keep no history, no cache and are never restored. On this device they share cookies with normal tabs — update \"Android System WebView\" from the Play Store for fully separate private tabs."));
         pi.setPadding(dp(12), dp(10), dp(12), dp(10));
         card.addView(pi);
+        toggle(T.t("Lock private tabs"), T.t("Fingerprint / screen lock when you come back to the browser"), "b_priv_lock", false, null);
+        toggle(T.t("Block screenshots in private tabs"), T.t("Also hides them in the recent apps screen"), "b_priv_secure", true, null);
         toggle(T.t("Private mode for all tabs"), T.t("No history for any tab while on (the older private switch)"), "b_private", false, null);
 
         // ── Clear on exit
@@ -359,6 +379,7 @@ public class BrowserSettingsActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (BrowserPasswords.onResult(req, res)) return;          // fingerprint / screen lock answer
         if (req == REQ_LIBRARY && res == RESULT_OK && data != null && data.getStringExtra(BrowserLibraryActivity.RESULT_URL) != null) {
             setResult(RESULT_OK, data);                           // the browser opens the page
             finish();

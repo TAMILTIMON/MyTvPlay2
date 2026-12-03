@@ -76,6 +76,7 @@ final class BrowserPrefs {
             m.put("DNT", "1");
             m.put("Sec-GPC", "1");
         }
+        if (BrowserExtras.dataSaver()) m.put("Save-Data", "on");          // Data saver: sites may send lighter pages
         return m;
     }
 
@@ -87,6 +88,7 @@ final class BrowserPrefs {
         s.setJavaScriptCanOpenWindowsAutomatically(popups());
         s.setTextZoom(Math.max(50, Math.min(200, textZoom())));
         if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(safeBrowsing());
+        s.setBlockNetworkImage(BrowserExtras.blockImages(w.getContext()));   // Images / Data saver
         if (privateTab) {
             s.setCacheMode(WebSettings.LOAD_NO_CACHE);              // nothing kept on disk
             //noinspection deprecation
