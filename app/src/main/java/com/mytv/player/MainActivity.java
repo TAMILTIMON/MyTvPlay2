@@ -415,6 +415,7 @@ public class MainActivity extends AppCompatActivity {
             new UiDialog(this).setTitle("⚠ The app closed unexpectedly last time")
                     .setMessage("Please send this to the developer:\n\n" + crash.substring(0, Math.min(900, crash.length())))
                     .setPositiveButton("OK", null)
+                    .setNegativeButton(T.t("Crash logs"), (d, w) -> CrashLogActivity.open(this))
                     .setNeutralButton("Copy", (d, w) -> {
                         android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                         if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", crash));

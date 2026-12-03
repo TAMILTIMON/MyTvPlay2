@@ -876,6 +876,10 @@ public class NativeRemoteActivity extends AppCompatActivity {
                 v -> ShortcutsActivity.open(this)));
         board.put("colours", UiKit.tile(this, "palette", T.t("Colours"), T.t("theme & palette"), 0xFFD946EF, v -> Palette.show(this)));
         board.put("led_strip", UiKit.tile(this, "lightbulb", T.t("LED strip"), T.t("lights, mood, effects"), 0xFFF59E0B, v -> openLed()));
+        board.put("tv_crash", UiKit.tile(this, "activity", T.t("TV crash logs"), T.t("why ZH Play closed on the TV"), 0xFFEF4444,
+                v -> CrashLogActivity.openTv(this, ip)));
+        board.put("crash_logs", UiKit.tile(this, "activity", T.t("Crash logs"), T.t("this phone's ZH Play"), 0xFFEF4444,
+                v -> CrashLogActivity.open(this)));
         board.put("switch_tv", UiKit.tile(this, "tv", T.t("Switch TV"), tvName, 0xFF64748B, v -> {
                         startActivity(new Intent(this, ConnectActivity.class).putExtra("no_auto", true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
                         finish();

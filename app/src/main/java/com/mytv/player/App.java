@@ -49,6 +49,8 @@ public class App extends Application {
     /** Exit ZH Play completely — also from the background (auto-close timer), where no screen is open. */
     public static void exitAll(final android.content.Context c) {
         Store.putBool("exited", true);
+        CrashLog.alive("screen", false);                         // closed on purpose: not a crash
+        CrashLog.alive("player", false);
         MediaWatch.unbindNow();                     // otherwise Android keeps ZH Play running for its notification listener
         Class<?>[] services = {MusicService.class, BrowserPlayService.class, CastScreenService.class,
                 TvControlService.class, MediaWatch.class, RemoteService.class};
@@ -90,6 +92,8 @@ public class App extends Application {
         super.onCreate();
         TrackerList.warmUp(this);   // fetch & rank public trackers in background
         Store.init(this);
+        CrashLog.init(this);
+        CrashLog.checkLastRun(this);                             // closed by itself last time? note why
         // remember why the app closed, to show it next time (helps fixing problems)
         final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((th, ex) -> {
@@ -98,6 +102,7 @@ public class App extends Application {
                 ex.printStackTrace(new java.io.PrintWriter(sw));
                 String st = sw.toString();
                 Store.putStr("lastcrash", st.length() > 3000 ? st.substring(0, 3000) : st);
+                CrashLog.javaCrash(th, ex);                          // 🐞 full details for Settings → Crash logs
             } catch (Throwable ignored) {
             }
             if (prev != null) prev.uncaughtException(th, ex);
@@ -116,6 +121,7 @@ public class App extends Application {
             public void onActivityStarted(Activity a) {
                 if (visible == 0) AutoExit.onForeground(a);          // in use again: no auto-close countdown
                 visible++;
+                CrashLog.alive("screen", true);
                 // Google sign-in / admin gate (admin/access.json on GitHub)
                 if (Cloud.signedIn() && Cloud.cachedIdToken().isEmpty()) {
                     new Thread(() -> {                                // keep the account proof fresh (1 h tokens)
@@ -146,7 +152,10 @@ public class App extends Application {
             }
             public void onActivityStopped(Activity a) {
                 visible = Math.max(0, visible - 1);
-                if (visible == 0) AutoExit.onBackground(a);          // left ZH Play: auto-close countdown (if set)
+                if (visible == 0) {
+                    AutoExit.onBackground(a);                        // left ZH Play: auto-close countdown (if set)
+                    CrashLog.alive("screen", false);
+                }
             }
             public void onActivityCreated(Activity a, Bundle b) {
                 Shortcuts.labelTask(a);              // opened from a ZH Music / ZH Videos… icon: its own name in Recent apps

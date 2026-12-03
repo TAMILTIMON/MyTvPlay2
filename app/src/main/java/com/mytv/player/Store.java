@@ -529,7 +529,7 @@ public class Store {
 
     // ---------- backup ----------
     private static final java.util.Set<String> NO_BACKUP = new java.util.HashSet<>(java.util.Arrays.asList(
-            "tokens", "lastcrash", "adb_on", "upd_last", "history"));
+            "tokens", "lastcrash", "adb_on", "upd_last", "history", "crash_log", "crash_java", "alive_player", "alive_screen", "crash_ver"));
 
     public static JSONObject exportSettings() throws Exception {
         JSONObject o = new JSONObject();

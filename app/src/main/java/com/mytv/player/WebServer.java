@@ -684,6 +684,15 @@ public class WebServer extends NanoHTTPD {
                 case "/options":
                     return json(PlayerActivity.optionsJson().toString());
 
+                case "/crashlog": {                            // 🐞 the TV's crash logs (phone remote)
+                    String act = val(p, "act");
+                    if ("save".equals(act)) CrashLog.saveNow();
+                    else if ("clear".equals(act)) CrashLog.clear();
+                    JSONObject cr = new JSONObject();
+                    cr.put("list", CrashLog.list());
+                    return json(cr.toString());
+                }
+
                 case "/led":                                   // 💡 just the LED strip state (the phone's LED screen)
                     return json(LedSync.stateJson("1".equals(val(p, "pic"))).toString());
 

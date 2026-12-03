@@ -250,6 +250,13 @@ public class PlayerActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         hideSystemUi();
+        CrashLog.alive("player", true);                          // 🐞 if the app dies now: "closed while playing"
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        CrashLog.alive("player", false);
     }
 
     @Override

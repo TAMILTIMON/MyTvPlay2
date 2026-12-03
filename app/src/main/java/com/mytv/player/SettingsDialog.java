@@ -82,6 +82,7 @@ public final class SettingsDialog {
                 "⏻  " + T.t("Close ZH Play when not used for") + ": " + AutoExit.label(AutoExit.minutes()),
                 "🎙  " + T.t("Voice messages & stickers from phones") + ": " + (VoiceMsg.off() ? T.t("Off") : T.t("On")),
                 "💡  " + T.t("LED strip") + ": " + LedSync.modeLabel(),
+                "🐞  " + T.t("Crash logs") + " (" + CrashLog.count() + ")",
                 T.t("ℹ  Phone remote address: http://") + Net.ip() + ":" + RemoteService.PORT};
         new UiDialog(a).setTitle(T.t("⚙  Settings")).setItems(items, new DialogInterface.OnClickListener() {
             @Override
@@ -278,6 +279,9 @@ public final class SettingsDialog {
                         break;
                     case 26:
                         LedActivity.open(a);
+                        break;
+                    case 27:
+                        CrashLogActivity.open(a);
                         break;
                     default:
                         break;

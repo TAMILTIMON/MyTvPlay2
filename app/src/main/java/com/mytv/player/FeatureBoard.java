@@ -34,6 +34,7 @@ final class FeatureBoard {
             else a.startActivity(new Intent(a, PresentActivity.class));
         }));
         t.put("led", UiKit.tile(a, "sun", T.t("LED strip"), T.t("lights follow the movie & sound"), 0xFFF59E0B, v -> LedActivity.open(a)));
+        t.put("crash_logs", UiKit.tile(a, "activity", T.t("Crash logs"), T.t("why ZH Play closed — share to fix"), 0xFFEF4444, v -> CrashLogActivity.open(a)));
         t.put("vpn", UiKit.tile(a, "lock", "VPN", T.t("WireGuard / Proton free"), 0xFF10B981, v -> WgVpn.panel(a)));
         t.put("seedr", UiKit.tile(a, "cloud-download", "Seedr", T.t("Cloud torrent manager"), 0xFF3B82F6, v -> SeedrActivity.open(a)));
         t.put("storage", UiKit.tile(a, "sd-card", T.t("SD Card & USB"), T.t("files on SD card, USB, phone"), 0xFFF59E0B, v -> StorageActivity.open(a)));
