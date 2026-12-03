@@ -23,13 +23,23 @@ final class LedSync {
     private LedSync() {
     }
 
-    static final String OFF = "off", MOVIE = "movie", SOUND = "sound", BOTH = "both", COLOR = "color";
+    static final String OFF = "off", MOVIE = "movie", SOUND = "sound", BOTH = "both", COLOR = "color", SCENE = "scene";
+
+    /** Scene modes (64, LedSceneModes): which one, and how fast it moves (25 … 300 %). */
+    static int sceneId() {
+        return Math.max(0, Math.min(LedSceneModes.count() - 1, Store.getInt("led_scene_id", 0)));
+    }
+
+    static int sceneSpeed() {
+        return Math.max(25, Math.min(300, Store.getInt("led_scene_speed", 100)));
+    }
 
     /** The mode in words (Settings, LED strip screen). */
     static String modeLabel() {
         String m = mode();
         return OFF.equals(m) ? T.t("Off") : MOVIE.equals(m) ? T.t("Movie colours") : SOUND.equals(m) ? T.t("Sound")
-                : COLOR.equals(m) ? T.t("Solid colour") : T.t("Movie + sound");
+                : COLOR.equals(m) ? T.t("Solid colour") : SCENE.equals(m) ? T.t("Scene") + ": " + LedSceneModes.name(sceneId())
+                : T.t("Movie + sound");
     }
 
     private static volatile int shown;
@@ -302,6 +312,29 @@ final class LedSync {
             holding = false;
             if (LedStrip.connected()) LedStrip.write(LedStrip.effect(LedStrip.EFFECT_SOLID));
             sentR = -1;
+        }
+        // 🎆 scene modes: ZH Play animates the colour itself (party, fight, sunset… 64 of them)
+        if (SCENE.equals(mode())) {
+            runDir = 0;
+            fxUntil = 0;
+            float[] e = LedSceneModes.frame(sceneId(), now, sceneSpeed());
+            float k = e[4] > 0 ? 1f : 0.35f;
+            for (int i = 0; i < 3; i++) cur[i] += (e[i] - cur[i]) * k;
+            curLevel += (e[3] - curLevel) * k;
+            int r = Math.round(cur[0]), g = Math.round(cur[1]), b = Math.round(cur[2]);
+            int l = Math.round(255 * brightness() / 100f * Math.max(0.02f, Math.min(1f, curLevel)));
+            boolean changed = Math.abs(r - sentR) + Math.abs(g - sentG) + Math.abs(b - sentB) > 2 || Math.abs(l - sentL) > 2;
+            if ((changed || now - lastSent > 1500) && LedStrip.connected()) {
+                LedStrip.sendColor(r, g, b, l);
+                showing(r, g, b, l);
+                sentR = r;
+                sentG = g;
+                sentB = b;
+                sentL = l;
+                lastSent = now;
+            }
+            status = !LedStrip.connected() ? T.t("Waiting for the LED strip…") : T.t("Scene") + ": " + LedSceneModes.name(sceneId());
+            return;
         }
         // ↔ moving light: the action went left / right → the strip runs that way for a moment
         int dir = motionOn() ? LedMotion.poll(now) : LedMotion.NONE;
@@ -749,6 +782,8 @@ final class LedSync {
             o.put("last", Store.getStr("led_last_mode", MOVIE));
             o.put("bright", brightness());
             o.put("smooth", smoothness());
+            o.put("scene", sceneId());
+            o.put("sceneSpeed", sceneSpeed());
             o.put("mood", moodPick());
             o.put("moodNow", moodLabel());
             o.put("moodStr", moodStrength());
@@ -813,7 +848,7 @@ final class LedSync {
                 }, 300);
                 return T.t("LED strip off");
             case "ledmode":
-                if (!(MOVIE.equals(v) || SOUND.equals(v) || BOTH.equals(v) || COLOR.equals(v) || OFF.equals(v))) return T.t("Unknown mode");
+                if (!(MOVIE.equals(v) || SOUND.equals(v) || BOTH.equals(v) || COLOR.equals(v) || SCENE.equals(v) || OFF.equals(v))) return T.t("Unknown mode");
                 Store.putStr("led_mode", v);
                 main(() -> {
                     if (!OFF.equals(v) && LedStrip.connected()) {

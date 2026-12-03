@@ -31,6 +31,11 @@ abstract class LedCtl {
 
     abstract boolean sceneOn(String key, boolean def);
 
+    /** Scene modes: the chosen one (0 … 63) and its speed (25 … 300 %). */
+    abstract int sceneId();
+
+    abstract int sceneSpeed();
+
     abstract boolean motionOn();
 
     abstract int moodPick();
@@ -158,6 +163,14 @@ abstract class LedCtl {
 
         boolean sceneOn(String key, boolean def) {
             return LedSync.sceneOn(key, def);
+        }
+
+        int sceneId() {
+            return LedSync.sceneId();
+        }
+
+        int sceneSpeed() {
+            return LedSync.sceneSpeed();
         }
 
         boolean motionOn() {
@@ -484,6 +497,14 @@ abstract class LedCtl {
             return s == null ? def : s.optBoolean(key, def);
         }
 
+        int sceneId() {
+            return L.optInt("scene", 0);
+        }
+
+        int sceneSpeed() {
+            return L.optInt("sceneSpeed", 100);
+        }
+
         boolean motionOn() {
             return L.optBoolean("motion");
         }
@@ -666,6 +687,8 @@ abstract class LedCtl {
 
         static {
             JSON_KEYS.put("led_bright", "bright");
+            JSON_KEYS.put("led_scene_id", "scene");
+            JSON_KEYS.put("led_scene_speed", "sceneSpeed");
             JSON_KEYS.put("led_smooth", "smooth");
             JSON_KEYS.put("led_scenes", "scenes");
             JSON_KEYS.put("led_motion", "motion");

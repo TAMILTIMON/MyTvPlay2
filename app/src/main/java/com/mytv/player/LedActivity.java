@@ -76,6 +76,9 @@ public class LedActivity extends Activity {
     private View findBtn;
     private TextView fxNumber, fxSaved;
     private String pendingMode;
+    private LinearLayout switches;                               // quick on/off tiles
+    private int sceneCat = -1;                                   // scene modes: category shown (-1 = all)
+    static final int ON_GREEN = 0xFF22C55E, OFF_RED = 0xFFEF4444;
     private boolean screenShown;
 
     private int dp(float v) {
@@ -207,6 +210,96 @@ public class LedActivity extends Activity {
         parent.addView(r, new LinearLayout.LayoutParams(-1, -2));
     }
 
+    // ================================================================== tiles (instead of on / off buttons)
+
+    /** Tile background: green glow when on, plain when off; the TV remote's focus shows as a bright ring. */
+    private android.graphics.drawable.Drawable tileBg(boolean on) {
+        GradientDrawable n = new GradientDrawable();
+        n.setCornerRadius(dp(18));
+        n.setColor(on ? 0x2622C55E : Ui.CARD);
+        n.setStroke(dp(on ? 2 : 1), on ? ON_GREEN : Ui.STROKE);
+        GradientDrawable f = new GradientDrawable();
+        f.setCornerRadius(dp(18));
+        f.setColor(on ? 0x3A22C55E : Ui.FIELD);
+        f.setStroke(dp(3), on ? 0xFF86EFAC : Ui.ACCENT);
+        android.graphics.drawable.StateListDrawable sl = new android.graphics.drawable.StateListDrawable();
+        sl.addState(new int[]{android.R.attr.state_focused}, f);
+        sl.addState(new int[]{android.R.attr.state_pressed}, f);
+        sl.addState(new int[]{}, n);
+        return sl;
+    }
+
+    /**
+     * A square tile. on = green glow + green icon. Off: a switch shows a red icon and "Off";
+     * a choice (mode, scene, mood) just shows an empty ring.
+     */
+    private LinearLayout tile(String icon, String label, String sub, boolean on, boolean choice, View.OnClickListener l) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(6), dp(10), dp(6), dp(8));
+        t.setBackground(tileBg(on));
+        t.setFocusable(true);
+        t.setClickable(true);
+        t.setOnClickListener(l);
+        if (on) {
+            t.setElevation(dp(8));
+            if (Build.VERSION.SDK_INT >= 28) {                     // the glow around an active tile
+                t.setOutlineAmbientShadowColor(ON_GREEN);
+                t.setOutlineSpotShadowColor(ON_GREEN);
+            }
+        }
+        int ic = on ? Color.WHITE : choice ? Ui.TEXT : OFF_RED;
+        ImageView iv = UiKit.icon(this, icon, 22, ic);
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(on ? ON_GREEN : Color.TRANSPARENT);
+        if (!on) ring.setStroke(dp(2), choice ? 0x66888888 : 0x99EF4444);
+        iv.setBackground(ring);
+        t.addView(iv, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        TextView lb = text(13, Ui.TEXT, on);
+        lb.setText(label);
+        lb.setGravity(Gravity.CENTER);
+        lb.setMaxLines(2);
+        lb.setEllipsize(TextUtils.TruncateAt.END);
+        lb.setPadding(0, dp(6), 0, 0);
+        t.addView(lb);
+        String sb = sub != null ? sub : choice ? null : T.t(on ? "On" : "Off");
+        if (sb != null && !sb.isEmpty()) {
+            TextView st = text(11, on ? ON_GREEN : choice ? Ui.DIM : OFF_RED, true);
+            st.setText(sb);
+            st.setGravity(Gravity.CENTER);
+            st.setSingleLine(true);
+            st.setEllipsize(TextUtils.TruncateAt.END);
+            t.addView(st);
+        }
+        t.setContentDescription(label + ", " + T.t(on ? "On" : "Off"));
+        return t;
+    }
+
+    /** Lays tiles out in rows that fit the screen (3 on a phone, more on a TV). */
+    private LinearLayout grid(List<View> items, int indentDp) {
+        int avail = getResources().getDisplayMetrics().widthPixels - dp(32 + 28 + indentDp);
+        if (Ui.isTv(this)) avail = Math.min(avail, dp(900));
+        int cols = Math.max(3, Math.min(7, avail / dp(108)));
+        int size = Math.min(dp(132), (avail - dp(8) * (cols - 1)) / cols);
+        LinearLayout g = new LinearLayout(this);
+        g.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout r = null;
+        for (int i = 0; i < items.size(); i++) {
+            if (i % cols == 0) {
+                r = new LinearLayout(this);
+                LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-2, -2);
+                rl.setMargins(0, dp(8), 0, 0);
+                g.addView(r, rl);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, Math.round(size * 1.02f));
+            lp.setMargins(0, 0, i % cols == cols - 1 ? 0 : dp(8), 0);
+            r.addView(items.get(i), lp);
+        }
+        return g;
+    }
+
     // ================================================================== the screen
 
     @Override
@@ -282,6 +375,21 @@ public class LedActivity extends Activity {
         }
         addCard(body, dev);
 
+        // ── quick switches (tiles: green = on, red = off)
+        LinearLayout sw = card();
+        LinearLayout swh = new LinearLayout(this);
+        swh.setGravity(Gravity.CENTER_VERTICAL);
+        swh.addView(badge("toggle-right", 0xFF22C55E, 26));
+        TextView swt = text(16, Ui.TEXT, true);
+        swt.setText(T.t("Switches"));
+        swt.setPadding(dp(10), 0, 0, 0);
+        swh.addView(swt);
+        sw.addView(swh);
+        switches = new LinearLayout(this);
+        switches.setOrientation(LinearLayout.VERTICAL);
+        sw.addView(switches);
+        addCard(body, sw);
+
         // ── feature list
         LinearLayout list = card();
         list.setPadding(dp(6), dp(6), dp(6), dp(6));
@@ -295,7 +403,7 @@ public class LedActivity extends Activity {
         stylePanel.setPadding(dp(10), 0, dp(6), dp(8));
         stylePanel.setVisibility(View.GONE);
         list.addView(stylePanel);
-        screenVal = listRow(list, "screen-share", 0xFF10B981, T.t("Screen follow (any app)"), v -> toggleScreen());
+        screenVal = text(14, Ui.DIM, false);                         // (shown on the Screen follow tile)
         labVal = listRow(list, "wand-sparkles", 0xFFEC4899, T.t("Effects lab"), v -> toggleLab());
         labPanel = new LinearLayout(this);
         labPanel.setOrientation(LinearLayout.VERTICAL);
@@ -303,7 +411,7 @@ public class LedActivity extends Activity {
         labPanel.setVisibility(View.GONE);
         buildLab(labPanel);
         list.addView(labPanel);
-        motionVal = listRow(list, "move", 0xFF22C55E, T.t("Moving light"), v -> toggleMotion());
+        motionVal = text(14, Ui.DIM, false);                         // (shown on the Moving light tile)
         scenesVal = listRow(list, "sparkles", 0xFF8B5CF6, T.t("Movie effects"), v -> {
             boolean show = scenesPanel.getVisibility() != View.VISIBLE;
             scenesPanel.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -485,6 +593,7 @@ public class LedActivity extends Activity {
         powerHolder.addView(powerBtn, new FrameLayout.LayoutParams(dp(46), dp(46)));
         drawTiles();
         drawModePanel();
+        drawSwitches();
         drawLab();
         motionVal.setText(T.t(C.motionOn() ? "On" : "Off"));
         drawScenes();
@@ -593,16 +702,16 @@ public class LedActivity extends Activity {
     private void drawStyle() {
         stylePanel.removeAllViews();
         boolean cin = C.cinematic();
-        LinearLayout r = row();
-        add(r, pill("zap", T.t("Pure (exact colours)"), !cin, v -> {
+        List<View> st = new ArrayList<>();
+        st.add(tile("zap", T.t("Pure (exact colours)"), null, !cin, true, v -> {
             C.set("led_style", "pure");
             redraw();
         }));
-        add(r, pill("clapperboard", T.t("Cinematic"), cin, v -> {
+        st.add(tile("clapperboard", T.t("Cinematic"), null, cin, true, v -> {
             C.set("led_style", "cinema");
             redraw();
         }));
-        stylePanel.addView(wrap(r));
+        stylePanel.addView(grid(st, 16));
         TextView n = text(13, Ui.DIM, false);
         n.setText(cin ? T.t("Cinematic: the movie's colours plus movie effects, mood and moving light (as switched on below). A little more work for the TV.")
                 : T.t("Pure: the strip shows exactly the movie's colours, instantly — no mood, no effects, nothing in between. Best colour match and the quickest reaction."));
@@ -673,27 +782,150 @@ public class LedActivity extends Activity {
     private void drawTiles() {
         tiles.removeAllViews();
         String[][] m = {{LedSync.MOVIE, "film", T.t("Video")}, {LedSync.SOUND, "audio-lines", T.t("Music")},
-                {LedSync.BOTH, "clapperboard", T.t("Video + Music")}, {LedSync.COLOR, "palette", T.t("Colour")}};
+                {LedSync.BOTH, "clapperboard", T.t("Video + Music")}, {LedSync.SCENE, "party-popper", T.t("Scenes")},
+                {LedSync.COLOR, "palette", T.t("Colour")}};
         for (final String[] x : m) {
             boolean on = x[0].equals(C.mode());
-            LinearLayout t = new LinearLayout(this);
-            t.setOrientation(LinearLayout.VERTICAL);
-            t.setGravity(Gravity.CENTER);
-            t.setPadding(dp(8), dp(10), dp(8), dp(10));
-            t.setBackground(on ? Ui.gradient(this, 18) : Ui.focusCard(this, 18));
-            t.setFocusable(true);
-            t.setClickable(true);
-            t.setOnClickListener(v -> setMode(x[0]));
-            t.addView(UiKit.icon(this, x[1], 28, on ? Color.WHITE : Ui.TEXT), new LinearLayout.LayoutParams(dp(40), dp(40)));
-            TextView l = text(13, on ? Color.WHITE : Ui.TEXT, on);
-            l.setText(x[2]);
-            l.setGravity(Gravity.CENTER);
-            l.setPadding(0, dp(6), 0, 0);
-            t.addView(l);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(96), dp(96));
-            lp.setMargins(0, 0, dp(10), 0);
+            String sub = on && LedSync.SCENE.equals(x[0]) ? LedSceneModes.name(C.sceneId()) : on ? T.t("Active") : null;
+            LinearLayout t = tile(x[1], x[2], sub, on, true, v -> setMode(x[0]));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(100), dp(104));
+            lp.setMargins(0, dp(4), dp(10), dp(8));
             tiles.addView(t, lp);
         }
+    }
+
+    // ================================================================== switches (tiles)
+
+    private void drawSwitches() {
+        if (switches == null) return;
+        View had = switches.findFocus();
+        Object focusTag = had != null ? had.getTag() : null;
+        switches.removeAllViews();
+        List<View> l = new ArrayList<>();
+        boolean scr = C.screenActive();
+        LinearLayout a = tile("screen-share", T.t("Screen follow"), scr ? T.t("On") : C.screenWanted() ? T.t("Allow again") : T.t("Off"),
+                scr, false, v -> toggleScreen());
+        a.setTag("sw_screen");
+        l.add(a);
+        LinearLayout b = tile("move", T.t("Moving light"), null, C.motionOn(), false, v -> toggleMotion());
+        b.setTag("sw_motion");
+        l.add(b);
+        LinearLayout c = tile("sparkles", T.t("Movie effects"), null, C.scenesOn(), false, v -> {
+            boolean turnOn = !C.scenesOn();
+            if (turnOn) cinema();
+            C.set("led_scenes", turnOn);
+            redraw();
+        });
+        c.setTag("sw_fx");
+        l.add(c);
+        int mp = C.moodPick();
+        LinearLayout d = tile("smile", T.t("Movie mood"), mp == LedSync.MOOD_OFF ? T.t("Off")
+                : mp == LedMood.AUTO ? T.t("Auto") : LedMood.name(mp), mp != LedSync.MOOD_OFF, false, v -> {
+            if (C.moodPick() == LedSync.MOOD_OFF) {
+                cinema();
+                C.moodPick(LedMood.AUTO);
+            } else C.moodPick(LedSync.MOOD_OFF);
+            redraw();
+        });
+        d.setTag("sw_mood");
+        l.add(d);
+        LinearLayout e = tile("clapperboard", T.t("Cinematic"), C.cinematic() ? T.t("On") : T.t("Pure colours"), C.cinematic(), false, v -> {
+            C.set("led_style", C.cinematic() ? "pure" : "cinema");
+            redraw();
+        });
+        e.setTag("sw_style");
+        l.add(e);
+        final boolean camOn = C.cameraWanted();
+        LinearLayout f = tile("camera", T.t("Camera"), C.cameraActive() ? T.t("On") : camOn ? T.t("Waiting") : T.t("Off"), camOn, false, v -> {
+            if (C.remote() || camOn) {
+                C.camera(!camOn);
+                redraw();
+            } else {                                               // first time on this TV: find & allow it
+                camPanel.setVisibility(View.VISIBLE);
+                drawCamera();
+                camPanel.post(() -> scroll.smoothScrollTo(0, Math.max(0, ((View) camPanel.getParent()).getTop() + camPanel.getTop())));
+            }
+        });
+        f.setTag("sw_cam");
+        l.add(f);
+        switches.addView(grid(l, 0));
+        if (focusTag != null) {
+            View again = switches.findViewWithTag(focusTag);
+            if (again != null) again.requestFocus();
+        }
+    }
+
+    // ================================================================== 🎆 scene modes (64)
+
+    private void drawScenesModes() {
+        final int cur = C.sceneId();
+        TextView now = text(15, Ui.TEXT, true);
+        now.setText(T.t("Playing") + ": " + LedSceneModes.name(cur) + "  ·  " + T.t(LedSceneModes.CATEGORIES[LedSceneModes.get(cur).cat]));
+        modePanel.addView(now);
+        LinearLayout cats = row();
+        for (int i = -1; i < LedSceneModes.CATEGORIES.length; i++) {
+            final int k = i;
+            boolean on = sceneCat == k;
+            TextView p = pill(k < 0 ? "layout-grid" : LedSceneModes.CATEGORY_ICONS[k],
+                    k < 0 ? T.t("All") + " " + LedSceneModes.count() : T.t(LedSceneModes.CATEGORIES[k]), on, v -> {
+                        sceneCat = k;
+                        drawModePanel();
+                        View again = modePanel.findViewWithTag("cat" + k);
+                        if (again != null) again.requestFocus();
+                    });
+            p.setTag("cat" + k);
+            add(cats, p);
+        }
+        modePanel.addView(wrap(cats));
+        List<View> l = new ArrayList<>();
+        for (int i = 0; i < LedSceneModes.count(); i++) {
+            final LedSceneModes.Scene sc = LedSceneModes.ALL[i];
+            if (sceneCat >= 0 && sc.cat != sceneCat) continue;
+            final int id = i;
+            LinearLayout t = tile(sc.icon, T.t(sc.name), null, id == cur, true, v -> {
+                C.set("led_scene_id", id);
+                if (!LedSync.SCENE.equals(C.mode())) setMode(LedSync.SCENE);
+                drawTiles();
+                drawModePanel();
+                View again = modePanel.findViewWithTag("scene" + id);
+                if (again != null) again.requestFocus();
+            });
+            t.setTag("scene" + id);
+            LinearLayout dots = new LinearLayout(this);              // the scene's colours
+            dots.setGravity(Gravity.CENTER);
+            dots.setPadding(0, dp(4), 0, 0);
+            int[] cols = sc.anim == LedSceneModes.RAINBOW ? new int[]{0xFF0000, 0xFFFF00, 0x00FF00, 0x00FFFF, 0x0000FF, 0xFF00FF} : sc.colors;
+            for (int c : cols) {
+                View d = new View(this);
+                GradientDrawable g = new GradientDrawable();
+                g.setShape(GradientDrawable.OVAL);
+                g.setColor(0xFF000000 | c);
+                d.setBackground(g);
+                LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(7), dp(7));
+                dl.setMargins(dp(1), 0, dp(1), 0);
+                dots.addView(d, dl);
+            }
+            t.addView(dots);
+            l.add(t);
+        }
+        modePanel.addView(grid(l, 0));
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(12), 0, 0);
+        TextView st = text(14, Ui.TEXT, false);
+        st.setText(T.t("Speed"));
+        st.setPadding(dp(2), 0, dp(10), 0);
+        st.setMinWidth(dp(70));
+        r.addView(st);
+        Glide sp = new Glide(this, 25, 300, C.sceneSpeed(), (val, done) -> {
+            if (done || !C.remote()) C.set("led_scene_speed", val);
+        });
+        r.addView(sp, new LinearLayout.LayoutParams(0, dp(48), 1));
+        modePanel.addView(r);
+        TextView w = text(12, 0xFFF59E0B, false);
+        w.setText(T.t("Some scenes flash (Goal!, Club, New Year, Alert, storms). Pick a calm one if anyone watching is sensitive to flashing light."));
+        w.setPadding(dp(2), dp(8), 0, 0);
+        modePanel.addView(w);
     }
 
     private void drawModePanel() {
@@ -705,21 +937,27 @@ public class LedActivity extends Activity {
                 : LedSync.MOVIE.equals(m) ? T.t("Change colour with the picture")
                 : LedSync.SOUND.equals(m) ? T.t("Change brightness with the sound rhythm")
                 : LedSync.BOTH.equals(m) ? T.t("Colour from the picture, pulsing with the sound")
+                : LedSync.SCENE.equals(m) ? T.t("64 ready-made light scenes — pick one")
                 : T.t("One steady colour"));
         if (LedSync.OFF.equals(m)) {
             modePanel.setVisibility(View.GONE);
             return;
         }
         modePanel.setVisibility(View.VISIBLE);
+        if (LedSync.SCENE.equals(m)) {
+            drawScenesModes();
+            return;
+        }
         if (video) {
             TextView v = text(14, Ui.TEXT, false);
             v.setText(C.screenActive() ? T.t("Following the whole screen — every app")
                     : T.t("Following videos in ZH Play. Turn on Screen follow for every other app."));
             modePanel.addView(v);
             if (!C.screenActive()) {
-                LinearLayout r = row();
-                add(r, pill("screen-share", T.t("Screen follow"), false, x -> toggleScreen()));
-                modePanel.addView(r);
+                TextView h = text(12, Ui.DIM, false);
+                h.setText(T.t("Screen follow is in Switches above."));
+                h.setPadding(0, dp(4), 0, 0);
+                modePanel.addView(h);
             }
         }
         if (music || LedSync.COLOR.equals(m)) {
@@ -800,6 +1038,7 @@ public class LedActivity extends Activity {
         screenVal.setText(on ? "✓ " + T.t("On") : C.screenWanted() ? T.t("Allow again") : T.t("Off"));
         screenVal.setTextColor(on ? 0xFF34D399 : C.screenWanted() ? 0xFFF59E0B : Ui.DIM);
         if (modePanel != null) drawModePanel();
+        if (switches != null) drawSwitches();
     }
 
     private void toggleScreen() {
@@ -952,29 +1191,37 @@ public class LedActivity extends Activity {
         n.setText(T.t("ZH Play watches the picture and hears the sound, and plays a light effect that fits the scene. Fire, police lights, lightning and heartbeat need a video (ZH Play's player, or Screen follow). Explosion sounds and strobe need the TV's sound."));
         n.setPadding(dp(2), dp(4), 0, dp(4));
         scenesPanel.addView(n);
-        LinearLayout m = row();
-        add(m, pill("clapperboard", T.t("Movie effects") + ": " + T.t(C.scenesOn() ? "On" : "Off"), C.scenesOn(), v -> {
+        List<View> master = new ArrayList<>();
+        master.add(tile("clapperboard", T.t("Movie effects"), null, C.scenesOn(), false, v -> {
             boolean turnOn = !C.scenesOn();
             if (turnOn) cinema();
             C.set("led_scenes", turnOn);
             drawScenes();
+            drawSwitches();
         }));
-        scenesPanel.addView(m);
+        scenesPanel.addView(grid(master, 16));
         if (!C.scenesOn()) return;
+        TextView hint = text(12, Ui.DIM, false);
+        hint.setText(T.t("Tap a tile to switch that effect on (green) or off (red). Hold it to see what it does."));
+        hint.setPadding(dp(2), dp(10), 0, 0);
+        scenesPanel.addView(hint);
+        List<View> fx = new ArrayList<>();
         for (final String[] x : SCENES) {
             final boolean on = C.sceneOn(x[0], "1".equals(x[4]));
-            LinearLayout r = row();
-            r.setGravity(Gravity.CENTER_VERTICAL);
-            add(r, pill(x[1], T.t(x[2]) + ": " + T.t(on ? "On" : "Off"), on, v -> {
+            LinearLayout t = tile(x[1], T.t(x[2]), null, on, false, v -> {
                 C.set("led_sc_" + x[0], !on);
                 drawScenes();
-            }));
-            scenesPanel.addView(r);
-            TextView d = text(12, Ui.DIM, false);
-            d.setText(T.t(x[3]));
-            d.setPadding(dp(6), dp(2), 0, 0);
-            scenesPanel.addView(d);
+                View again = scenesPanel.findViewWithTag("fx_" + x[0]);
+                if (again != null) again.requestFocus();
+            });
+            t.setTag("fx_" + x[0]);
+            t.setOnLongClickListener(v -> {
+                UiKit.makeToast(this, T.t(x[2]) + ": " + T.t(x[3]), Toast.LENGTH_LONG).show();
+                return true;
+            });
+            fx.add(t);
         }
+        scenesPanel.addView(grid(fx, 16));
         TextView w = text(12, 0xFFF59E0B, false);
         w.setText(T.t("Flashing lights: switch off Lightning and Strobe if anyone watching is sensitive to flashing light."));
         w.setPadding(dp(2), dp(10), 0, 0);
@@ -1005,27 +1252,28 @@ public class LedActivity extends Activity {
         n.setText(T.t("Choose the movie's mood before you watch — e.g. Thriller for a mystery thriller — and the lights keep that mood for the whole movie, on top of the picture's colours and the movie effects. Auto lets ZH Play feel it from the scenes."));
         n.setPadding(dp(2), dp(4), 0, dp(6));
         moodPanel.addView(n);
+        List<View> mt = new ArrayList<>();
+        String chosen = "";
         for (final Object[] x : MOODS) {
             final int id = (Integer) x[0];
             boolean on = id == pick;
-            LinearLayout r = row();
-            TextView b = pill((String) x[1], T.t((String) x[2]), on, v -> {
+            if (on) chosen = T.t((String) x[2]) + ": " + T.t((String) x[3]);
+            LinearLayout b = tile((String) x[1], T.t((String) x[2]), null, on, id != LedSync.MOOD_OFF, v -> {
                 if (id != LedSync.MOOD_OFF) cinema();
                 C.moodPick(id);
                 drawMood();
+                drawSwitches();
                 View again = moodPanel.findViewWithTag("mood" + id);
                 if (again != null) again.requestFocus();
             });
             b.setTag("mood" + id);
-            add(r, b);
-            TextView dsc = text(12, Ui.DIM, false);
-            dsc.setText(T.t((String) x[3]));
-            dsc.setPadding(dp(4), 0, 0, 0);
-            dsc.setMaxWidth(dp(260));
-            r.setGravity(Gravity.CENTER_VERTICAL);
-            r.addView(dsc);
-            moodPanel.addView(r);
+            mt.add(b);
         }
+        moodPanel.addView(grid(mt, 16));
+        TextView dsc = text(13, Ui.TEXT, false);
+        dsc.setText(chosen);
+        dsc.setPadding(dp(2), dp(10), 0, 0);
+        moodPanel.addView(dsc);
         if (pick == LedSync.MOOD_OFF) return;
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -1069,10 +1317,13 @@ public class LedActivity extends Activity {
             camPanel.addView(n);
             LinearLayout r = row();
             final boolean on = C.cameraWanted();
-            add(r, pill("monitor", T.t("Use the camera for the lights") + ": " + T.t(on ? "On" : "Off"), on, v -> {
+            List<View> ct = new ArrayList<>();
+            ct.add(tile("camera", T.t("Use the camera"), null, on, false, v -> {
                 C.camera(!on);
                 drawCamera();
+                drawSwitches();
             }));
+            camPanel.addView(grid(ct, 16));
             add(r, pill("tv", T.t("Camera setup on the TV"), false, v -> ((LedCtl.Remote) C).openOnTv()));
             camPanel.addView(wrap(r));
             camStatus = text(13, Ui.DIM, false);
@@ -1122,9 +1373,9 @@ public class LedActivity extends Activity {
                         drawCamera();
                     }));
             camPanel.addView(wrap(cr));
-            LinearLayout ur = row();
             boolean on = C.cameraWanted();
-            add(ur, pill("monitor", T.t("Use the camera for the lights") + ": " + T.t(on ? "On" : "Off"), on, v -> {
+            List<View> ut = new ArrayList<>();
+            ut.add(tile("camera", T.t("Use the camera"), null, on, false, v -> {
                 if (!LedCamera.cameraAllowed(this)) {
                     if (Build.VERSION.SDK_INT >= 23) requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAM);
                     return;
@@ -1135,8 +1386,9 @@ public class LedActivity extends Activity {
                 else LedCamera.stop();
                 LedSync.settingsChanged(this);
                 drawCamera();
+                drawSwitches();
             }));
-            camPanel.addView(wrap(ur));
+            camPanel.addView(grid(ut, 16));
             // aiming preview + how much of the middle is the TV
             camPreview = new ImageView(this);
             camPreview.setScaleType(ImageView.ScaleType.FIT_XY);
