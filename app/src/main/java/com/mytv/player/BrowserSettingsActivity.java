@@ -177,6 +177,18 @@ public class BrowserSettingsActivity extends Activity {
         toggle(T.t("Restore tabs"), T.t("Open the last tabs again when the browser starts"), "b_restore", true, null);
         toggle(T.t("Background play"), T.t("Keep page audio / video playing with the screen off"), "b_bgplay", true, null);
         toggle(T.t("Page equalizer"), T.t("Music equalizer on page sound"), "b_eq", true, null);
+        toggle(T.t("Pull to refresh"), T.t("Pull down at the top of a page to reload it"), "b_pull", true, null);
+        toggle(T.t("Voice search button"), T.t("Microphone in the address bar (opens again to apply)"), "b_mic", true, null);
+        final String[] lc = new String[BrowserTools.LANGS.length], ln = new String[BrowserTools.LANGS.length];
+        int ls = -1;
+        for (int i = 0; i < lc.length; i++) {
+            lc[i] = BrowserTools.LANGS[i][0];
+            ln[i] = BrowserTools.LANGS[i][1];
+            if (lc[i].equalsIgnoreCase(BrowserTools.translateLang())) ls = i;
+        }
+        final int ls0 = ls;
+        row(T.t("Translate pages into"), T.t("Menu → Translate page"), BrowserTools.langName(BrowserTools.translateLang()),
+                v -> choose(T.t("Translate pages into"), ln, ls0, i -> Store.putStr("b_tr_lang", lc[i])));
 
         // ── Privacy & security
         section(SEC_PRIVACY, "shield", T.t("Privacy & security"));

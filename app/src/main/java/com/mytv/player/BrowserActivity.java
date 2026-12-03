@@ -235,6 +235,15 @@ public class BrowserActivity extends AppCompatActivity {
             else web.reload();
         });
         omni.addView(reloadBtn, new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)));
+        if (!tv && Store.getBool("b_mic", true)) {                     // Voice search (Browser settings → General)
+            ImageView mic = new ImageView(this);
+            mic.setScaleType(ImageView.ScaleType.CENTER);
+            mic.setImageDrawable(new UiKit.Icon(this, "mic", 18, Ui.DIM));
+            mic.setContentDescription(T.t("Voice search"));
+            mic.setFocusable(true);
+            mic.setOnClickListener(v -> voiceSearch());
+            omni.addView(mic, new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 40)));
+        }
         LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1);
         olp.setMargins(Ui.dp(this, 4), 0, Ui.dp(this, 6), 0);
         topBar.addView(omni, olp);
@@ -2095,7 +2104,20 @@ public class BrowserActivity extends AppCompatActivity {
                 }},
                 {"smartphone", T.t("Add to Home screen"), (Runnable) this::addToHomeScreen},
                 {"eye-off", T.t("New private tab"), (Runnable) () -> newPrivateTab(null)},                       // 25
-                {"settings", T.t("Browser settings"), (Runnable) () -> BrowserSettingsActivity.open(this, 0)}    // 26
+                {"settings", T.t("Browser settings"), (Runnable) () -> BrowserSettingsActivity.open(this, 0)},   // 26
+                {"languages", T.t("Translate page"), (Runnable) () -> BrowserTools.translatePage(this, web)},      // 27
+                {"book-open", T.t("Reader mode"), (Runnable) () -> BrowserTools.readerMode(this, web)},            // 28
+                {"volume-2", T.t("Read aloud"), (Runnable) () -> {                                                 // 29
+                    if (BrowserTools.reading()) BrowserTools.openControls(this);
+                    else BrowserTools.readAloud(this, web);
+                }},
+                {"save", T.t("Save page offline"), (Runnable) () -> BrowserTools.savePage(this, web)},             // 30
+                {"archive", T.t("Saved pages"), (Runnable) () -> BrowserTools.savedPages(this, this::openOffline)}, // 31
+                {"printer", T.t("Print / Save as PDF"), (Runnable) () -> BrowserTools.print(this, web)},          // 32
+                {"qr-code", T.t("Page QR code"), (Runnable) () -> BrowserTools.showQr(this, web.getUrl())},        // 33
+                {"scan-line", T.t("Scan QR code"), (Runnable) () -> BrowserTools.scanQr(this, this::go)},          // 34
+                {"scroll-text", T.t("Long screenshot"), (Runnable) () -> BrowserTools.longScreenshot(this, web)},  // 35
+                {"mic", T.t("Voice search"), (Runnable) this::voiceSearch}                                         // 36
         };
 
         LinearLayout quick = new LinearLayout(this);
@@ -2152,6 +2174,17 @@ public class BrowserActivity extends AppCompatActivity {
                 {21, T.t("Copy link"), null, -1, false},
                 {15, T.t("Open on TV"), tv ? null : Store.getStr("last_tv", ""), -1, false},
                 {13, T.t("Desktop site"), T.t(desk ? "On" : "Off"), desk ? 1 : 0, false},
+                {"§", T.t("Page tools")},
+                {27, T.t("Translate page"), T.t("Whole page into") + " " + BrowserTools.langName(BrowserTools.translateLang()), -1, false},
+                {28, T.t("Reader mode"), T.t("Just the article — bigger text, no ads"), -1, false},
+                {29, T.t(BrowserTools.reading() ? "Read aloud — playing" : "Read aloud"), T.t("The phone reads the page to you"), -1, false},
+                {30, T.t("Save page offline"), T.t("Read later without internet"), -1, false},
+                {31, T.t("Saved pages"), null, -1, false},
+                {32, T.t("Print / Save as PDF"), null, -1, false},
+                {35, T.t("Long screenshot"), T.t("The whole page as one picture"), -1, false},
+                {33, T.t("Page QR code"), T.t("Open this page on another phone"), -1, false},
+                {34, T.t("Scan QR code"), null, -1, false},
+                {36, T.t("Voice search"), null, -1, false},
                 {"§", T.t("Privacy & security")},
                 {25, T.t("New private tab"), T.t("No history; own cookies, deleted when closed"), -1, false},
                 {1, T.t("Private mode (all tabs)"), T.t("No history is saved"), priv ? 1 : 0, false},
@@ -2244,6 +2277,7 @@ public class BrowserActivity extends AppCompatActivity {
                 continue;
             }
             if (i == 15 && tv) continue;
+            if (tv && (i == 34 || i == 35 || i == 32)) continue;      // need a camera / printing / big memory: phone only
             final Runnable run = (Runnable) it[i][2];
             final boolean isToggle = (Integer) sct[3] >= 0;
             list.addView(UiRows.row(this, (String) it[i][0], (String) sct[1], (String) sct[2], (Integer) sct[3], (Boolean) sct[4], v -> {
@@ -3650,6 +3684,23 @@ public class BrowserActivity extends AppCompatActivity {
                 .putExtra(BrowserLibraryActivity.EXTRA_TAB, tab), 71);
     }
 
+    /** Voice search: speak a search or a web address. */
+    private void voiceSearch() {
+        try {
+            startActivityForResult(new android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, T.t("Say a search or a web address")), 74);
+        } catch (Throwable t) {
+            UiKit.makeToast(this, T.t("Voice input isn't available on this device"), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Opens a page saved for offline reading (Menu → Saved pages). */
+    private void openOffline(String u) {
+        web.getSettings().setAllowFileAccess(true);
+        web.loadUrl(u);
+    }
+
     @Override
     protected void onActivityResult(int req, int res, android.content.Intent data) {
         super.onActivityResult(req, res, data);
@@ -3667,6 +3718,18 @@ public class BrowserActivity extends AppCompatActivity {
                     UiKit.makeToast(this, T.t("Can't use this picture") + ": " + e.getMessage(), Toast.LENGTH_LONG).show();
                 }
             }
+            return;
+        }
+        if (req == 74) {                                                // Voice search
+            if (res == RESULT_OK && data != null) {
+                java.util.ArrayList<String> r = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+                if (r != null && !r.isEmpty()) go(r.get(0));
+            }
+            return;
+        }
+        if (req == 75) {                                                // QR scanner app
+            if (res == RESULT_OK && data != null && data.getStringExtra("SCAN_RESULT") != null)
+                BrowserTools.scanned(this, data.getStringExtra("SCAN_RESULT"), this::go);
             return;
         }
         if (req == 72) {
@@ -3796,6 +3859,7 @@ public class BrowserActivity extends AppCompatActivity {
         if (isFinishing()) sleepAt = 0;
         saveTabs();
         if (isFinishing()) {
+            BrowserTools.stopAloud();
             BrowserPrefs.clearOnExit(this, web);                    // Browser settings → Clear when leaving
             if (!privTabs.isEmpty()) {
                 for (WebView t : privTabs) try {

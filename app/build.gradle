@@ -94,6 +94,7 @@ base {
 dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'androidx.webkit:webkit:1.12.1'          // ZH Browser private tabs: own cookies (WebView profiles)
+    implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'  // ZH Browser: Scan QR code (Google scanner, no camera permission)
     // Google sign-in (Credential Manager + Sign in with Google) and QR codes for TV sign-in
     implementation platform('org.jetbrains.kotlin:kotlin-bom:1.9.24')
     implementation 'androidx.credentials:credentials:1.3.0'
