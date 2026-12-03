@@ -45,12 +45,18 @@ public final class BrowserDownloads {
     // ------------------------------------------------------------------ normal links
     /** Starts a download with the page's cookies / user agent / referrer (sites that need a login keep working). */
     public static void start(Activity a, String url, String userAgent, String contentDisposition, String mime, String referer) {
+        start(a, url, userAgent, contentDisposition, mime, referer, null);
+    }
+
+    /** Same, with the file name chosen in the "Download this file?" box (null = the site's name). */
+    public static void start(Activity a, String url, String userAgent, String contentDisposition, String mime, String referer, String nameAs) {
         if (url.startsWith("blob:") || url.startsWith("data:")) {
             UiKit.makeToast(a, T.t("Saving…"), Toast.LENGTH_SHORT).show();
             return;     // handled by the page script (saveBlob) — see BrowserActivity
         }
         try {
-            String name = URLUtil.guessFileName(url, contentDisposition, mime);
+            String name = nameAs != null && !nameAs.trim().isEmpty() ? nameAs.trim().replaceAll("[\\\\/:*?\"<>|]", "_")
+                    : URLUtil.guessFileName(url, contentDisposition, mime);
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
             String cookie = CookieManager.getInstance().getCookie(url);
             if (cookie != null) r.addRequestHeader("Cookie", cookie);
@@ -60,7 +66,9 @@ public final class BrowserDownloads {
             r.setTitle(name);
             r.setDescription("ZH Play");
             r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, FOLDER + "/" + name);
+            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, BrowserPrefs.ownFolder() ? FOLDER + "/" + name : name);
+            if (BrowserPrefs.wifiOnly()) r.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI);   // Browser settings → Wi-Fi only
+            if (Build.VERSION.SDK_INT >= 24) r.setAllowedOverRoaming(!BrowserPrefs.wifiOnly());
             DownloadManager dm = (DownloadManager) a.getSystemService(Context.DOWNLOAD_SERVICE);
             long id = dm.enqueue(r);
             remember(id);
@@ -147,6 +155,7 @@ public final class BrowserDownloads {
                     } catch (Exception ignored) {
                     }
                 })
+                .setNeutralButton(T.t("More"), (x, w) -> listMenu(a, dm))
                 .setNegativeButton(T.t("Close"), null).show();
         final Handler h = new Handler(Looper.getMainLooper());
         h.post(new Runnable() {
@@ -219,25 +228,11 @@ public final class BrowserDownloads {
             box.addView(pb);
         }
         final boolean done = st == DownloadManager.STATUS_SUCCESSFUL, failed = st == DownloadManager.STATUS_FAILED;
-        box.setOnClickListener(v -> {
-            if (done) {
-                try {
-                    Uri u = dm.getUriForDownloadedFile(id);
-                    String mime = dm.getMimeTypeForDownloadedFile(id);
-                    a.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-                } catch (Exception e) {
-                    UiKit.makeToast(a, T.t("No app can open this file"), Toast.LENGTH_SHORT).show();
-                }
-            } else if (failed) {
-                retry(a, dm, id);
-            }
-        });
+        box.setFocusable(true);
+        box.setClickable(true);
+        box.setOnClickListener(v -> itemMenu(a, dm, id, (String) r[1], st));
         box.setOnLongClickListener(v -> {
-            new UiDialog(a).setTitle((String) r[1]).setItems(new String[]{T.t(done ? "Delete file" : "Cancel download"), T.t("Remove from list")},
-                    (x, w) -> {
-                        if (w == 0) dm.remove(id);
-                        forget(id);
-                    }).show();
+            itemMenu(a, dm, id, (String) r[1], st);
             return true;
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -245,6 +240,137 @@ public final class BrowserDownloads {
         box.setLayoutParams(lp);
         box.setGravity(Gravity.START);
         return box;
+    }
+
+    /** Everything for one download: open, share, copy link, retry, cancel, delete, remove, details. */
+    private static void itemMenu(final Activity a, final DownloadManager dm, final long id, final String name, int st) {
+        final boolean done = st == DownloadManager.STATUS_SUCCESSFUL, failed = st == DownloadManager.STATUS_FAILED,
+                running = !done && !failed;
+        final java.util.List<String> l = new ArrayList<>();
+        final java.util.List<Runnable> act = new ArrayList<>();
+        if (done) {
+            l.add("📂  " + T.t("Open"));
+            act.add(() -> open(a, dm, id));
+            l.add("📤  " + T.t("Share file"));
+            act.add(() -> shareFile(a, dm, id));
+        }
+        if (failed) {
+            l.add("🔁  " + T.t("Retry"));
+            act.add(() -> retry(a, dm, id));
+        }
+        if (running) {
+            l.add("⏹  " + T.t("Cancel download"));
+            act.add(() -> {
+                dm.remove(id);
+                forget(id);
+            });
+        }
+        l.add("🔗  " + T.t("Copy download link"));
+        act.add(() -> {
+            String u = column(dm, id, DownloadManager.COLUMN_URI);
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null && u != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("link", u));
+            UiKit.makeToast(a, T.t("Copied"), Toast.LENGTH_SHORT).show();
+        });
+        l.add("🔄  " + T.t("Download again"));
+        act.add(() -> {
+            String u = column(dm, id, DownloadManager.COLUMN_URI);
+            if (u != null) start(a, u, null, null, null, null, name);
+        });
+        l.add("ℹ  " + T.t("Details"));
+        act.add(() -> details(a, dm, id, name));
+        if (done) {
+            l.add("🗑  " + T.t("Delete file"));
+            act.add(() -> new UiDialog(a).setTitle(T.t("Delete this file?")).setMessage(name)
+                    .setPositiveButton(T.t("Delete"), (x, w) -> {
+                        dm.remove(id);                          // removes the file too
+                        forget(id);
+                    }).setNegativeButton(T.t("Cancel"), null).show());
+        }
+        l.add("➖  " + T.t("Remove from list (keep the file)"));
+        act.add(() -> forget(id));
+        new UiDialog(a).setTitle(name).setItems(l.toArray(new String[0]), (x, w) -> act.get(w).run()).show();
+    }
+
+    private static void open(Activity a, DownloadManager dm, long id) {
+        try {
+            Uri u = dm.getUriForDownloadedFile(id);
+            String mime = dm.getMimeTypeForDownloadedFile(id);
+            a.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        } catch (Exception e) {
+            UiKit.makeToast(a, T.t("No app can open this file"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static void shareFile(Activity a, DownloadManager dm, long id) {
+        try {
+            Uri u = dm.getUriForDownloadedFile(id);
+            String mime = dm.getMimeTypeForDownloadedFile(id);
+            Intent i = new Intent(Intent.ACTION_SEND).setType(mime == null ? "*/*" : mime).putExtra(Intent.EXTRA_STREAM, u)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            a.startActivity(Intent.createChooser(i, T.t("Share file")));
+        } catch (Exception e) {
+            UiKit.makeToast(a, T.t("Can't share this file"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static String column(DownloadManager dm, long id, String col) {
+        Cursor c = dm.query(new DownloadManager.Query().setFilterById(id));
+        try {
+            if (c != null && c.moveToFirst()) return c.getString(c.getColumnIndexOrThrow(col));
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return null;
+    }
+
+    private static void details(Activity a, DownloadManager dm, long id, String name) {
+        String uri = column(dm, id, DownloadManager.COLUMN_URI), local = column(dm, id, DownloadManager.COLUMN_LOCAL_URI);
+        String size = column(dm, id, DownloadManager.COLUMN_TOTAL_SIZE_BYTES), when = column(dm, id, DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP);
+        String reason = column(dm, id, DownloadManager.COLUMN_REASON);
+        StringBuilder sb = new StringBuilder();
+        sb.append(T.t("File")).append(": ").append(name).append("\n\n");
+        try {
+            if (size != null) sb.append(T.t("Size")).append(": ").append(TvInfo.gb(Long.parseLong(size))).append("\n");
+            if (when != null) sb.append(T.t("Date")).append(": ")
+                    .append(java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(Long.parseLong(when)))).append("\n");
+        } catch (Exception ignored) {
+        }
+        if (local != null) sb.append(T.t("Saved in")).append(": ").append(Uri.decode(local).replace("file://", "")).append("\n");
+        if (uri != null) sb.append("\n").append(T.t("From")).append(": ").append(uri).append("\n");
+        if (reason != null && !"0".equals(reason)) sb.append("\n").append(T.t("Reason code")).append(": ").append(reason);
+        new UiDialog(a).setTitle(T.t("Details")).setMessage(sb.toString()).setPositiveButton(T.t("OK"), null).show();
+    }
+
+    /** Whole list: clear finished from the list, delete all finished files, settings. */
+    private static void listMenu(final Activity a, final DownloadManager dm) {
+        String[] items = {T.t("Remove finished from the list"), T.t("Delete all downloaded files…"), T.t("Download settings")};
+        new UiDialog(a).setTitle(T.t("Downloads")).setItems(items, (x, w) -> {
+            if (w == 2) {
+                BrowserSettingsActivity.open(a, BrowserSettingsActivity.SEC_DOWNLOADS);
+                return;
+            }
+            final List<Long> done = new ArrayList<>();
+            for (long id : ids()) {
+                String st = column(dm, id, DownloadManager.COLUMN_STATUS);
+                if (st != null && Integer.parseInt(st) == DownloadManager.STATUS_SUCCESSFUL) done.add(id);
+            }
+            if (w == 0) {
+                for (long id : done) forget(id);
+                show(a);
+            } else {
+                new UiDialog(a).setTitle(T.t("Delete all downloaded files?"))
+                        .setMessage(done.size() + " " + T.t("files"))
+                        .setPositiveButton(T.t("Delete"), (y, z) -> {
+                            for (long id : done) {
+                                dm.remove(id);
+                                forget(id);
+                            }
+                            show(a);
+                        }).setNegativeButton(T.t("Cancel"), null).show();
+            }
+        }).show();
     }
 
     private static void retry(Activity a, DownloadManager dm, long id) {

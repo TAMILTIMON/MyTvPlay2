@@ -147,6 +147,7 @@ public class BrowserActivity extends AppCompatActivity {
         Store.init(this);
         Ui.apply(this, darkChrome());
         super.onCreate(savedInstanceState);
+        BrowserPrefs.endPrivate();                                  // anything a private tab left last time: gone
         systemBars();
         if (sleepAt > 0) {
             if (sleepAt < SystemClock.elapsedRealtime()) sleepAt = 0;
@@ -619,7 +620,7 @@ public class BrowserActivity extends AppCompatActivity {
         for (WebView t : tabs) {
             String u = t.getUrl();
             if (u != null) anyLoaded = true;
-            if (u != null && u.startsWith("http")) l.add(new String[]{t.getTitle() == null ? "" : t.getTitle(), u});
+            if (u != null && u.startsWith("http") && !privTabs.contains(t)) l.add(new String[]{t.getTitle() == null ? "" : t.getTitle(), u});
         }
         // Tabs that haven't loaded yet (start-up) must not wipe the last saved set.
         if (!anyLoaded && !tabs.isEmpty()) return;
@@ -1118,6 +1119,7 @@ public class BrowserActivity extends AppCompatActivity {
         applyUa(web);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+        BrowserPrefs.apply(web, privTabs.contains(web));          // Browser settings: cookies, JavaScript, pop-ups, text size…
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -1151,7 +1153,7 @@ public class BrowserActivity extends AppCompatActivity {
                     v.evaluateJavascript(AUDIO_JS, null);
                 }
                 if (cssDark() && url != null && !url.contains("tamilcastplay.local")) v.evaluateJavascript(DARK_JS, null);
-                if (url != null && url.startsWith("http") && !Store.getBool("b_private", false)) {
+                if (url != null && url.startsWith("http") && !Store.getBool("b_private", false) && !privTabs.contains(v)) {
                     BrowserData.visit(v.getTitle(), url);
                     addHistory(v.getTitle(), url);
                 }
@@ -1347,9 +1349,30 @@ public class BrowserActivity extends AppCompatActivity {
                 offer(url, name);
                 return;
             }
+            if (!BrowserPrefs.askDownload()) {                    // Browser settings → Ask before downloading: off
+                BrowserDownloads.start(this, url, ua, cd, mime, web.getUrl());
+                return;
+            }
+            final EditText nameBox = new EditText(this);              // the name can be changed
+            nameBox.setSingleLine(true);
+            nameBox.setText(name);
+            nameBox.setSelectAllOnFocus(false);
+            int dot = name.lastIndexOf('.');
+            nameBox.setSelection(0, dot > 0 ? dot : name.length());
+            LinearLayout dlBox = new LinearLayout(this);
+            dlBox.setOrientation(LinearLayout.VERTICAL);
+            dlBox.setPadding(Ui.dp(this, 20), Ui.dp(this, 4), Ui.dp(this, 20), 0);
+            dlBox.addView(nameBox);
+            TextView dlInfo = Ui.text(this, 13, Ui.DIM, false);
+            dlInfo.setText((len > 0 ? TvInfo.gb(len) + "  ·  " : "") + T.t("Saved in") + " " + BrowserPrefs.folderLabel()
+                    + (BrowserPrefs.wifiOnly() ? "  ·  " + T.t("Wi-Fi only") : ""));
+            dlInfo.setPadding(0, Ui.dp(this, 6), 0, 0);
+            dlBox.addView(dlInfo);
             new UiDialog(this).setTitle(T.t("Download this file?"))
-                    .setMessage(name + (len > 0 ? "\n" + TvInfo.gb(len) : "") + "\n\n" + T.t("Saved in Downloads/ZH Play"))
-                    .setPositiveButton(T.t("Download"), (d, w) -> BrowserDownloads.start(this, url, ua, cd, mime, web.getUrl()))
+                    .setView(dlBox)
+                    .setPositiveButton(T.t("Download"), (d, w) -> BrowserDownloads.start(this, url, ua, cd, mime, web.getUrl(),
+                            nameBox.getText().toString()))
+                    .setNeutralButton(T.t("Settings"), (d, w) -> BrowserSettingsActivity.open(this, BrowserSettingsActivity.SEC_DOWNLOADS))
                     .setNegativeButton(T.t("Cancel"), null).show();
         });
         web.addJavascriptInterface(new Object() {
@@ -1434,6 +1457,8 @@ public class BrowserActivity extends AppCompatActivity {
 
     // ---------------------------------------------------------------- tabs
     private final List<WebView> tabs = new ArrayList<>();
+    /** Private tabs: no history / cache / restore; own cookies where WebView allows (Browser settings → Private tabs). */
+    private final java.util.Set<WebView> privTabs = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<WebView, Boolean>());
     private Button tabsBtn;
 
     private void switchTo(WebView w) {
@@ -1482,6 +1507,21 @@ public class BrowserActivity extends AppCompatActivity {
         tabsBtn.setText(String.valueOf(tabs.size()));
     }
 
+    /** A private tab (menu → New private tab). */
+    private void newPrivateTab(String url) {
+        WebView w = new BgWebView(this);
+        boolean own = BrowserPrefs.isolate(w);                     // own cookies & storage — before it loads anything
+        privTabs.add(w);
+        configure(w);
+        tabs.add(w);
+        switchTo(w);
+        if (url == null) home();
+        else go(url);
+        tabsBtn.setText(String.valueOf(tabs.size()));
+        UiKit.makeToast(this, T.t("Private tab") + " — " + T.t(own ? "no history, own cookies; all deleted when you close it"
+                : "no history or cache (cookies are shared on this device)"), Toast.LENGTH_LONG).show();
+    }
+
     private void closeTab(WebView w) {
         if (tabs.size() <= 1) {
             w.loadUrl("about:blank");
@@ -1502,7 +1542,9 @@ public class BrowserActivity extends AppCompatActivity {
             webBox.removeView(w);
         }
 
+        boolean wasPrivate = privTabs.remove(w);
         try {
+            if (wasPrivate) w.clearCache(true);
             w.stopLoading();
             w.loadUrl("about:blank");
             w.clearHistory();
@@ -1510,6 +1552,7 @@ public class BrowserActivity extends AppCompatActivity {
             w.destroy();
         } catch (Throwable ignored) {
         }
+        if (wasPrivate && privTabs.isEmpty()) main.postDelayed(BrowserPrefs::endPrivate, 1500);   // last private tab: forget everything
 
         tabsBtn.setText(String.valueOf(tabs.size()));
     }
@@ -1884,6 +1927,10 @@ public class BrowserActivity extends AppCompatActivity {
         }
         reloadBtn.setImageDrawable(new UiKit.Icon(this, pageLoading ? "x" : "refresh-cw", 18, Ui.DIM));
         reloadBtn.setVisibility(start ? View.GONE : View.VISIBLE);
+        if (privTabs.contains(web)) {                              // private tab: a mask icon and a hint
+            siteIcon.setImageDrawable(new UiKit.Icon(this, "eye-off", 16, 0xFFA78BFA));
+            bar.setHint(T.t("Private tab — search or type an address"));
+        } else bar.setHint(T.t("Search or type a web address"));
     }
 
     private void updateShield() {
@@ -2046,11 +2093,13 @@ public class BrowserActivity extends AppCompatActivity {
                         UiKit.makeToast(this, T.t("PiP is not supported or no video is playing"), Toast.LENGTH_SHORT).show();
                     }
                 }},
-                {"smartphone", T.t("Add to Home screen"), (Runnable) this::addToHomeScreen}
+                {"smartphone", T.t("Add to Home screen"), (Runnable) this::addToHomeScreen},
+                {"eye-off", T.t("New private tab"), (Runnable) () -> newPrivateTab(null)},                       // 25
+                {"settings", T.t("Browser settings"), (Runnable) () -> BrowserSettingsActivity.open(this, 0)}    // 26
         };
 
         LinearLayout quick = new LinearLayout(this);
-        for (int i : new int[]{0, 1, 20, 6, 8}) {
+        for (int i : new int[]{0, 25, 20, 6, 8}) {
             final Runnable run = (Runnable) it[i][2];
             LinearLayout c = new LinearLayout(this);
             c.setOrientation(LinearLayout.VERTICAL);
@@ -2104,11 +2153,16 @@ public class BrowserActivity extends AppCompatActivity {
                 {15, T.t("Open on TV"), tv ? null : Store.getStr("last_tv", ""), -1, false},
                 {13, T.t("Desktop site"), T.t(desk ? "On" : "Off"), desk ? 1 : 0, false},
                 {"§", T.t("Privacy & security")},
-                {1, T.t("Private tab"), T.t("No history is saved"), priv ? 1 : 0, false},
+                {25, T.t("New private tab"), T.t("No history; own cookies, deleted when closed"), -1, false},
+                {1, T.t("Private mode (all tabs)"), T.t("No history is saved"), priv ? 1 : 0, false},
                 {17, T.t("Shield"), T.t(Shield.enabled() ? "Ads & trackers blocked" : "Off"), -1, false},
                 {5, T.t("Site settings"), site ? host : T.t("All sites"), -1, false},
                 {4, "VPN", WgVpn.status(this), -1, false},
                 {18, T.t("Clear data"), T.t("History, cookies, cache"), -1, true},
+                {"§", T.t("Browser")},
+                {26, T.t("Browser settings"), T.t("Search engine, cookies, site data, downloads, history, clear on exit"), -1, false},
+                {2, T.t("Downloads"), T.t("Open, share, retry, delete each file"), -1, false},
+                {8, T.t("History"), null, -1, false},
                 {"§", T.t("Customize")},
                 {-1, T.t("Dark mode for websites"), T.t(new String[]{"Follow the phone", "On", "Off"}[darkMode()]), -1, false},
                 {3, T.t("Appearance"), T.t(BrowserLook.BG_NAMES[java.util.Arrays.asList(BrowserLook.BG_IDS).indexOf(BrowserLook.bg()) < 0 ? 0
@@ -2311,7 +2365,8 @@ public class BrowserActivity extends AppCompatActivity {
                 head.setGravity(Gravity.CENTER_VERTICAL);
                 TextView t = Ui.text(BrowserActivity.this, 12, Ui.TEXT, true);
                 String title = w.getTitle();
-                t.setText(title == null || title.isEmpty() || isStartPage(w.getUrl()) ? T.t("New tab") : title);
+                t.setText((privTabs.contains(w) ? "🕶 " + T.t("Private") + " · " : "")
+                        + (title == null || title.isEmpty() || isStartPage(w.getUrl()) ? T.t("New tab") : title));
                 t.setSingleLine(true);
                 t.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 t.setPadding(Ui.dp(BrowserActivity.this, 4), 0, 0, 0);
@@ -2359,6 +2414,11 @@ public class BrowserActivity extends AppCompatActivity {
     }
 
     private void home() {
+        String hu = BrowserPrefs.homeUrl();                       // Browser settings → Home page
+        if (!hu.isEmpty() && web != null && !hu.equals(web.getUrl())) {
+            web.loadUrl(hu);
+            return;
+        }
         boolean dk = Ui.dark();
         String bg = dk ? "#0b0913" : "#f6f5fb", fg = dk ? "#f3f0ff" : "#1b1530", dim = dk ? "#a59fbd" : "#6b6482",
                 card = dk ? "rgba(255,255,255,.06)" : "#ffffff", line = dk ? "rgba(255,255,255,.10)" : "rgba(27,21,48,.10)";
@@ -2678,8 +2738,9 @@ public class BrowserActivity extends AppCompatActivity {
         String url;
         if (text.matches("(?i)^[a-z][a-z0-9+.-]*://.*")) url = text;
         else if (!text.contains(" ") && text.contains(".")) url = "https://" + text;
-        else url = "https://www.google.com/search?q=" + Uri.encode(text);
-        web.loadUrl(url);
+        else url = BrowserPrefs.searchUrl(text);                   // Browser settings → Search engine
+        if (BrowserPrefs.dnt()) web.loadUrl(url, BrowserPrefs.headers());
+        else web.loadUrl(url);
         web.requestFocus();
     }
 
@@ -3623,6 +3684,7 @@ public class BrowserActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        for (WebView t : tabs) BrowserPrefs.apply(t, privTabs.contains(t));
         updateVpnBar();
         resumeMediaForPip();
     }
@@ -3733,6 +3795,17 @@ public class BrowserActivity extends AppCompatActivity {
         main.removeCallbacks(sleepFire);
         if (isFinishing()) sleepAt = 0;
         saveTabs();
+        if (isFinishing()) {
+            BrowserPrefs.clearOnExit(this, web);                    // Browser settings → Clear when leaving
+            if (!privTabs.isEmpty()) {
+                for (WebView t : privTabs) try {
+                    t.clearCache(true);
+                } catch (Throwable ignored) {
+                }
+                privTabs.clear();
+                main.postDelayed(BrowserPrefs::endPrivate, 1000);
+            }
+        }
         MusicFx.onChange = null;
         WgVpn.onChange = null;
         BrowserPlayService.control = null;

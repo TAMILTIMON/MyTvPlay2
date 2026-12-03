@@ -1,0 +1,357 @@
+package com.mytv.player;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * ZH Browser → Settings: everything in one place, like other browsers —
+ * General · Privacy & security · Site settings · History & bookmarks · Downloads · Private tabs · Clear on exit.
+ */
+public class BrowserSettingsActivity extends Activity {
+    static final String EXTRA_SECTION = "section";
+    static final int SEC_GENERAL = 0, SEC_PRIVACY = 1, SEC_SITES = 2, SEC_HISTORY = 3, SEC_DOWNLOADS = 4, SEC_PRIVATE = 5, SEC_EXIT = 6;
+    private static final int REQ_LIBRARY = 81;
+
+    static void open(Activity a, int section) {
+        a.startActivityForResult(new Intent(a, BrowserSettingsActivity.class).putExtra(EXTRA_SECTION, section), 71);
+    }
+
+    private LinearLayout body;
+    private ScrollView scroll;
+    private final View[] sections = new View[7];
+
+    private int dp(float v) {
+        return Ui.dp(this, v);
+    }
+
+    private TextView text(float sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    @Override
+    protected void onCreate(Bundle b) {
+        Ui.apply(this);
+        super.onCreate(b);
+        scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Ui.BG);
+        body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(14), dp(16), dp(40));
+        scroll.addView(body);
+        setContentView(scroll);
+        draw();
+        final int sec = getIntent().getIntExtra(EXTRA_SECTION, 0);
+        if (sec > 0) scroll.post(() -> {
+            if (sections[sec] != null) scroll.scrollTo(0, sections[sec].getTop());
+        });
+    }
+
+    // ------------------------------------------------------------------ building blocks
+
+    private LinearLayout card;
+
+    private void header() {
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(UiKit.darkButton(this, "arrow-left", 42, false, v -> finish()), new LinearLayout.LayoutParams(dp(42), dp(42)));
+        TextView t = text(21, Ui.TEXT, true);
+        t.setText(T.t("Browser settings"));
+        t.setPadding(dp(12), 0, 0, 0);
+        head.addView(t);
+        body.addView(head);
+    }
+
+    private void section(int id, String icon, String title) {
+        LinearLayout h = new LinearLayout(this);
+        h.setGravity(Gravity.CENTER_VERTICAL);
+        h.setPadding(dp(4), dp(22), 0, dp(6));
+        h.addView(UiKit.icon(this, icon, 18, Ui.ACCENT), new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView t = text(14, Ui.ACCENT, true);
+        t.setText("  " + title.toUpperCase(java.util.Locale.getDefault()));
+        h.addView(t);
+        body.addView(h);
+        sections[id] = h;
+        card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.card(this, Ui.CARD, Ui.STROKE, 18));
+        card.setPadding(dp(4), dp(4), dp(4), dp(4));
+        body.addView(card);
+    }
+
+    /** A row: title, small explanation, value on the right. */
+    private void row(String title, String sub, String value, View.OnClickListener l) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(12), dp(11), dp(12), dp(11));
+        r.setBackground(Ui.listSelector(this));
+        r.setFocusable(true);
+        r.setClickable(true);
+        r.setOnClickListener(l);
+        LinearLayout tx = new LinearLayout(this);
+        tx.setOrientation(LinearLayout.VERTICAL);
+        TextView t = text(15, Ui.TEXT, false);
+        t.setText(title);
+        tx.addView(t);
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = text(12, Ui.DIM, false);
+            s.setText(sub);
+            tx.addView(s);
+        }
+        r.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
+        if (value != null) {
+            TextView v = text(14, Ui.ACCENT, true);
+            v.setText(value);
+            v.setPadding(dp(10), 0, 0, 0);
+            v.setMaxWidth(dp(170));
+            v.setGravity(Gravity.END);
+            r.addView(v);
+        }
+        card.addView(r, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void toggle(String title, String sub, final String key, boolean def, final Runnable after) {
+        final boolean on = Store.getBool(key, def);
+        row(title, sub, T.t(on ? "On" : "Off"), v -> {
+            Store.putBool(key, !on);
+            if (after != null) after.run();
+            draw();
+        });
+    }
+
+    private interface Pick {
+        void on(int i);
+    }
+
+    private void choose(String title, String[] items, int sel, Pick p) {
+        new UiDialog(this).setTitle(title).setSingleChoiceItems(items, sel, (d, w) -> {
+            d.dismiss();
+            p.on(w);
+            draw();
+        }).setNegativeButton(T.t("Cancel"), null).show();
+    }
+
+    // ------------------------------------------------------------------ the page
+
+    private void draw() {
+        int y = scroll.getScrollY();
+        body.removeAllViews();
+        header();
+
+        // ── General
+        section(SEC_GENERAL, "settings", T.t("General"));
+        String[] eng = new String[BrowserPrefs.ENGINES.length];
+        for (int i = 0; i < eng.length; i++) eng[i] = BrowserPrefs.ENGINES[i][0];
+        row(T.t("Search engine"), T.t("Used when you type words in the address bar"), eng[BrowserPrefs.engine()],
+                v -> choose(T.t("Search engine"), eng, BrowserPrefs.engine(), i -> Store.putInt("b_engine", i)));
+        String home = BrowserPrefs.homeUrl();
+        row(T.t("Home page"), T.t("What the house button and new tabs open"), home.isEmpty() ? T.t("ZH Play start page") : home, v -> homeDialog());
+        final int[] zooms = {75, 90, 100, 115, 130, 150, 175, 200};
+        String[] zn = new String[zooms.length];
+        int zs = 2;
+        for (int i = 0; i < zooms.length; i++) {
+            zn[i] = zooms[i] + " %";
+            if (zooms[i] == BrowserPrefs.textZoom()) zs = i;
+        }
+        row(T.t("Text size"), T.t("Bigger or smaller text on every page"), BrowserPrefs.textZoom() + " %",
+                v -> choose(T.t("Text size"), zn, -1, i -> Store.putInt("b_textzoom", zooms[i])));
+        toggle(T.t("Desktop site"), T.t("Ask sites for their computer version"), "b_desktop", false, null);
+        toggle(T.t("Restore tabs"), T.t("Open the last tabs again when the browser starts"), "b_restore", true, null);
+        toggle(T.t("Background play"), T.t("Keep page audio / video playing with the screen off"), "b_bgplay", true, null);
+        toggle(T.t("Page equalizer"), T.t("Music equalizer on page sound"), "b_eq", true, null);
+
+        // ── Privacy & security
+        section(SEC_PRIVACY, "shield", T.t("Privacy & security"));
+        String[] ck = {T.t("Allow all cookies"), T.t("Block third-party cookies"), T.t("Block all cookies (many sites won't log in)")};
+        row(T.t("Cookies"), T.t("Small files sites keep to remember you"), ck[BrowserPrefs.cookies()].replaceAll(" \\(.*", ""),
+                v -> choose(T.t("Cookies"), ck, BrowserPrefs.cookies(), i -> Store.putInt("b_cookies", i)));
+        toggle(T.t("Do Not Track"), T.t("Ask sites not to track you (sites may ignore it)"), "b_dnt", false, null);
+        toggle(T.t("JavaScript"), T.t("Most sites need it — switch off only for problem pages"), "b_js", true, null);
+        toggle(T.t("Pop-ups & new windows"), T.t("Let sites open new windows"), "b_popups", true, null);
+        if (android.os.Build.VERSION.SDK_INT >= 26)
+            toggle(T.t("Safe Browsing"), T.t("Warn about dangerous and deceptive sites"), "b_safe", true, null);
+        row(T.t("Clear browsing data…"), T.t("History, cookies, cached files, site permissions, downloads list"), null, v -> clearDialog());
+
+        // ── Site settings
+        section(SEC_SITES, "globe", T.t("Site settings"));
+        row(T.t("Permissions per site"), T.t("Location, camera, microphone, notifications, pop-ups, autoplay…"),
+                String.valueOf(SiteSettings.sites().size()), v -> SiteSettings.showAll(this, null));
+        row(T.t("Cookies & data per site"), T.t("See sites you visited and clear one site's cookies and storage"), null, v -> sitesData());
+        row(T.t("Reset all site permissions"), T.t("Every site asks again"), null, v -> new UiDialog(this)
+                .setTitle(T.t("Reset all site permissions?"))
+                .setPositiveButton(T.t("Reset"), (d, w) -> {
+                    for (String h : new ArrayList<>(SiteSettings.sites())) SiteSettings.reset(h);
+                    UiKit.makeToast(this, T.t("Done"), Toast.LENGTH_SHORT).show();
+                    draw();
+                }).setNegativeButton(T.t("Cancel"), null).show());
+
+        // ── History & bookmarks
+        section(SEC_HISTORY, "clock", T.t("History & bookmarks"));
+        row(T.t("History"), T.t("Search, open or delete pages you visited"), String.valueOf(BrowserData.history().size()), v -> library(0));
+        row(T.t("Bookmarks"), T.t("Edit, delete or open your bookmarks"), String.valueOf(BrowserData.bookmarks().size()), v -> library(1));
+        row(T.t("Clear history…"), T.t("Last hour, today, last 7 days, last 4 weeks or all"), null, v -> clearHistoryRange());
+
+        // ── Downloads
+        section(SEC_DOWNLOADS, "download", T.t("Downloads"));
+        row(T.t("Downloads"), T.t("Open, share, retry, delete each download"), null, v -> BrowserDownloads.show(this));
+        toggle(T.t("Ask before downloading"), T.t("Shows the file and lets you change its name"), "b_dl_ask", true, null);
+        row(T.t("Save to"), T.t("Where files go"), BrowserPrefs.folderLabel(), v -> choose(T.t("Save to"),
+                new String[]{"Downloads/" + BrowserDownloads.FOLDER, "Downloads"}, BrowserPrefs.ownFolder() ? 0 : 1,
+                i -> Store.putBool("b_dl_own", i == 0)));
+        toggle(T.t("Wi-Fi only"), T.t("Big downloads wait for Wi-Fi (no mobile data)"), "b_dl_wifi", false, null);
+
+        // ── Private tabs
+        section(SEC_PRIVATE, "eye-off", T.t("Private tabs"));
+        TextView pi = text(13, Ui.TEXT, false);
+        pi.setText(BrowserPrefs.isolationSupported()
+                ? T.t("Private tabs keep no history, no cache and are never restored. They have their own cookies and logins, separate from normal tabs, and everything is deleted when the last private tab closes.")
+                : T.t("Private tabs keep no history, no cache and are never restored. On this device they share cookies with normal tabs — update \"Android System WebView\" from the Play Store for fully separate private tabs."));
+        pi.setPadding(dp(12), dp(10), dp(12), dp(10));
+        card.addView(pi);
+        toggle(T.t("Private mode for all tabs"), T.t("No history for any tab while on (the older private switch)"), "b_private", false, null);
+
+        // ── Clear on exit
+        section(SEC_EXIT, "trash", T.t("Clear when leaving the browser"));
+        toggle(T.t("History"), null, "b_exit_hist", false, null);
+        toggle(T.t("Cookies & site data"), T.t("Logs you out of sites each time"), "b_exit_cookies", false, null);
+        toggle(T.t("Cached files"), null, "b_exit_cache", false, null);
+        toggle(T.t("Open tabs"), T.t("Start with a fresh tab next time"), "b_exit_tabs", false, null);
+        scroll.post(() -> scroll.scrollTo(0, y));
+    }
+
+    // ------------------------------------------------------------------ dialogs
+
+    private void homeDialog() {
+        final EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
+        e.setHint("https://…");
+        e.setText(BrowserPrefs.homeUrl());
+        new UiDialog(this).setTitle(T.t("Home page")).setView(e)
+                .setPositiveButton(T.t("Use this address"), (d, w) -> {
+                    String u = e.getText().toString().trim();
+                    if (!u.isEmpty() && !u.matches("(?i)^[a-z][a-z0-9+.-]*://.*")) u = "https://" + u;
+                    Store.putStr("b_home", u);
+                    draw();
+                })
+                .setNeutralButton(T.t("ZH Play start page"), (d, w) -> {
+                    Store.putStr("b_home", "");
+                    draw();
+                })
+                .setNegativeButton(T.t("Cancel"), null).show();
+    }
+
+    private static final long HOUR = 3600_000L;
+
+    private void clearDialog() {
+        final String[] ranges = {T.t("Last hour"), T.t("Last 24 hours"), T.t("Last 7 days"), T.t("Last 4 weeks"), T.t("All time")};
+        final long[] since = {HOUR, 24 * HOUR, 7 * 24 * HOUR, 28 * 24 * HOUR, Long.MAX_VALUE};
+        choose(T.t("Clear browsing data — time range"), ranges, 4, r -> {
+            final String[] items = {T.t("Browsing history"), T.t("Cookies and site data (logs you out)"), T.t("Cached pictures and files"),
+                    T.t("Site permissions"), T.t("Downloads list (files stay)")};
+            final boolean[] on = {true, false, true, false, false};
+            new UiDialog(this).setTitle(T.t("Clear") + " — " + ranges[r])
+                    .setMultiChoiceItems(items, on, (d, w, c) -> on[w] = c)
+                    .setPositiveButton(T.t("Clear"), (d, w) -> {
+                        if (on[0]) {
+                            if (since[r] == Long.MAX_VALUE) BrowserData.clearHistory();
+                            else BrowserData.clearSince(System.currentTimeMillis() - since[r]);
+                        }
+                        if (on[1]) {                              // (cookies have no dates: all of them)
+                            android.webkit.CookieManager.getInstance().removeAllCookies(null);
+                            android.webkit.CookieManager.getInstance().flush();
+                            android.webkit.WebStorage.getInstance().deleteAllData();
+                        }
+                        if (on[2]) {
+                            try {
+                                new android.webkit.WebView(this).clearCache(true);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        if (on[3]) for (String h : new ArrayList<>(SiteSettings.sites())) SiteSettings.reset(h);
+                        if (on[4]) Store.putStr("b_dl_ids", "[]");
+                        UiKit.makeToast(this, T.t("Cleared"), Toast.LENGTH_SHORT).show();
+                        draw();
+                    }).setNegativeButton(T.t("Cancel"), null).show();
+        });
+    }
+
+    private void clearHistoryRange() {
+        final String[] ranges = {T.t("Last hour"), T.t("Last 24 hours"), T.t("Last 7 days"), T.t("Last 4 weeks"), T.t("All time")};
+        final long[] since = {HOUR, 24 * HOUR, 7 * 24 * HOUR, 28 * 24 * HOUR, Long.MAX_VALUE};
+        choose(T.t("Clear history"), ranges, -1, r -> {
+            if (since[r] == Long.MAX_VALUE) BrowserData.clearHistory();
+            else BrowserData.clearSince(System.currentTimeMillis() - since[r]);
+            UiKit.makeToast(this, T.t("History cleared") + " — " + ranges[r], Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    /** Sites you visited (and sites with permissions): clear one site's cookies & storage. */
+    private void sitesData() {
+        Set<String> hosts = new LinkedHashSet<>();
+        for (BrowserData.Entry e : BrowserData.history()) {
+            String h = BrowserData.host(e.url);
+            if (h != null && !h.isEmpty()) hosts.add(h);
+        }
+        hosts.addAll(SiteSettings.sites());
+        final List<String> l = new ArrayList<>(hosts);
+        if (l.isEmpty()) {
+            UiKit.makeToast(this, T.t("No sites yet"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new UiDialog(this).setTitle(T.t("Cookies & data per site"))
+                .setItems(l.toArray(new String[0]), (d, w) -> {
+                    final String h = l.get(w);
+                    new UiDialog(this).setTitle(h)
+                            .setItems(new String[]{T.t("Clear cookies & site data"), T.t("Permissions for this site"), T.t("Delete this site's history")},
+                                    (d2, w2) -> {
+                                        if (w2 == 0) {
+                                            SiteSettings.clearData(h);
+                                            UiKit.makeToast(this, T.t("Cleared") + ": " + h, Toast.LENGTH_SHORT).show();
+                                        } else if (w2 == 1) SiteSettings.show(this, h, null);
+                                        else {
+                                            List<String> urls = new ArrayList<>();
+                                            for (BrowserData.Entry e : BrowserData.history())
+                                                if (h.equals(BrowserData.host(e.url))) urls.add(e.url);
+                                            BrowserData.deleteHistory(urls);
+                                            UiKit.makeToast(this, T.t("Deleted") + ": " + urls.size(), Toast.LENGTH_SHORT).show();
+                                        }
+                                    }).show();
+                }).setNegativeButton(T.t("Close"), null).show();
+    }
+
+    // ------------------------------------------------------------------ history / bookmarks (open a page → back to the browser)
+
+    private void library(int tab) {
+        startActivityForResult(new Intent(this, BrowserLibraryActivity.class).putExtra(BrowserLibraryActivity.EXTRA_TAB, tab), REQ_LIBRARY);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_LIBRARY && res == RESULT_OK && data != null && data.getStringExtra(BrowserLibraryActivity.RESULT_URL) != null) {
+            setResult(RESULT_OK, data);                           // the browser opens the page
+            finish();
+            return;
+        }
+        draw();
+    }
+}
