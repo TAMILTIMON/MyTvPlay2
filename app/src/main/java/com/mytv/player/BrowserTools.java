@@ -532,4 +532,126 @@ final class BrowserTools {
         if (u != null) a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("image/png")
                 .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), T.t("Share")));
     }
+
+    // ================================================================== page info / page source
+
+    private static final String INFO_JS = "(function(){try{var r=performance.getEntriesByType('resource'),n=r.length,b=0,th={};"
+            + "for(var i=0;i<r.length;i++){b+=r[i].transferSize||0;try{var h=new URL(r[i].name).hostname;if(h!=location.hostname)th[h]=1;}catch(x){}}"
+            + "var nav=performance.getEntriesByType('navigation')[0];if(nav)b+=nav.transferSize||0;"
+            + "return JSON.stringify({res:n,bytes:b,third:Object.keys(th).length,lang:document.documentElement.lang||'',"
+            + "mod:document.lastModified||'',imgs:document.images.length,scripts:document.scripts.length,"
+            + "load:nav?Math.round(nav.loadEventEnd||nav.domComplete||0):0,ls:(function(){try{return localStorage.length}catch(e){return 0}})()});"
+            + "}catch(e){return '{}';}})()";
+
+    interface Action {
+        void run();
+    }
+
+    /** What is this page: secure or not, certificate, cookies, trackers blocked, size, scripts and passwords for the site. */
+    static void pageInfo(final Activity a, final WebView w, final int blocked, final Action siteSettings, final Action source) {
+        final String u = w.getUrl();
+        if (u == null || !u.startsWith("http")) {
+            UiKit.makeToast(a, T.t("Open a web page first"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        w.evaluateJavascript(INFO_JS, r -> {
+            JSONObject j;
+            try {
+                j = new JSONObject(String.valueOf(new JSONTokener(r).nextValue()));
+            } catch (Exception e) {
+                j = new JSONObject();
+            }
+            String host = BrowserData.host(u);
+            StringBuilder b = new StringBuilder();
+            boolean https = u.startsWith("https");
+            b.append(https ? "🔒 " + T.t("Connection is secure (HTTPS)") : "⚠ " + T.t("Not secure — what you send here can be read"));
+            android.net.http.SslCertificate c = w.getCertificate();
+            if (c != null) {
+                b.append("\n\n").append(T.t("Certificate")).append("\n  ").append(T.t("Issued to")).append(": ").append(cn(c.getIssuedTo()));
+                b.append("\n  ").append(T.t("Issued by")).append(": ").append(cn(c.getIssuedBy()));
+                java.text.DateFormat df = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM);
+                if (c.getValidNotAfterDate() != null) b.append("\n  ").append(T.t("Valid until")).append(": ").append(df.format(c.getValidNotAfterDate()));
+            }
+            String ck = android.webkit.CookieManager.getInstance().getCookie(u);
+            int cookies = ck == null || ck.trim().isEmpty() ? 0 : ck.split(";").length;
+            b.append("\n\n").append(T.t("Cookies")).append(": ").append(cookies);
+            b.append("\n").append(T.t("Ads & trackers blocked")).append(": ").append(blocked);
+            if (j.optInt("res") > 0) {
+                b.append("\n").append(T.t("Files loaded")).append(": ").append(j.optInt("res"));
+                if (j.optLong("bytes") > 0) b.append("  (").append(TvInfo.gb(j.optLong("bytes"))).append(")");
+                b.append("\n").append(T.t("Other sites used by this page")).append(": ").append(j.optInt("third"));
+            }
+            if (j.optInt("load") > 0) b.append("\n").append(T.t("Load time")).append(": ").append(String.format(Locale.US, "%.1f s", j.optInt("load") / 1000f));
+            b.append("\n").append(T.t("Images")).append(": ").append(j.optInt("imgs")).append("   ").append(T.t("Scripts")).append(": ").append(j.optInt("scripts"));
+            if (!j.optString("lang").isEmpty()) b.append("\n").append(T.t("Language")).append(": ").append(j.optString("lang"));
+            if (!j.optString("mod").isEmpty()) b.append("\n").append(T.t("Last changed")).append(": ").append(j.optString("mod"));
+            int us = BrowserScripts.countFor(host);
+            if (us > 0) b.append("\n").append(T.t("Your user scripts running")).append(": ").append(us);
+            int pw = BrowserPasswords.forHost(host).size();
+            if (pw > 0) b.append("\n").append(T.t("Saved passwords")).append(": ").append(pw);
+            b.append("\n\n").append(u);
+            new UiDialog(a).setTitle(host).setMessage(b.toString())
+                    .setPositiveButton(T.t("Site settings"), (d, k) -> siteSettings.run())
+                    .setNeutralButton(T.t("Delete cookies"), (d, k) -> {
+                        int n = deleteCookies(u);
+                        UiKit.makeToast(a, n + " " + T.t("cookies deleted for") + " " + host, Toast.LENGTH_SHORT).show();
+                    })
+                    .setNegativeButton(T.t("Page source"), (d, k) -> source.run()).show();
+        });
+    }
+
+    private static String cn(android.net.http.SslCertificate.DName d) {
+        if (d == null) return "-";
+        String n = d.getCName();
+        if (n == null || n.isEmpty()) n = d.getOName();
+        return n == null || n.isEmpty() ? d.getDName() : n;
+    }
+
+    /** Ends every cookie this page can see (for its address and its parent domains). */
+    static int deleteCookies(String url) {
+        android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+        String ck = cm.getCookie(url);
+        if (ck == null || ck.trim().isEmpty()) return 0;
+        String host = BrowserData.host(url);
+        List<String> domains = new ArrayList<>();
+        String h = host;
+        while (h.contains(".")) {
+            domains.add(h);
+            h = h.substring(h.indexOf('.') + 1);
+        }
+        int n = 0;
+        for (String part : ck.split(";")) {
+            String name = part.split("=", 2)[0].trim();
+            if (name.isEmpty()) continue;
+            n++;
+            for (String path : new String[]{"/", ""}) {
+                cm.setCookie(url, name + "=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT" + (path.isEmpty() ? "" : "; Path=" + path));
+                for (String dm : domains)
+                    cm.setCookie(url, name + "=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Domain=." + dm + (path.isEmpty() ? "" : "; Path=" + path));
+            }
+        }
+        cm.flush();
+        return n;
+    }
+
+    /** The page's HTML, read-only, with line numbers off and wrapping on. Opens in the same tab (Back returns). */
+    static void viewSource(final Activity a, final WebView w) {
+        final String u = w.getUrl();
+        if (u == null || !u.startsWith("http")) return;
+        w.evaluateJavascript("'<!DOCTYPE html>\\n'+document.documentElement.outerHTML", r -> {
+            String html;
+            try {
+                html = String.valueOf(new JSONTokener(r).nextValue());
+            } catch (Exception e) {
+                html = "";
+            }
+            if (html.length() > 1_500_000) html = html.substring(0, 1_500_000) + "\n…";
+            String page = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+                    + "<title>" + esc(T.t("Source") + ": " + BrowserData.host(u)) + "</title><style>body{margin:0;background:#16161a;color:#d6d6e0}"
+                    + ".h{position:sticky;top:0;background:#24242c;padding:10px 12px;font:600 13px system-ui;color:#a99bff;word-break:break-all}"
+                    + "pre{margin:0;padding:12px;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}</style></head>"
+                    + "<body><div class=h>view-source: " + esc(u) + "</div><pre>" + esc(html) + "</pre></body></html>";
+            w.loadDataWithBaseURL("about:blank", page, "text/html", "utf-8", null);
+        });
+    }
 }

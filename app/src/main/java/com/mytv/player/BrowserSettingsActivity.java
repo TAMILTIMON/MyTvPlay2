@@ -24,7 +24,7 @@ import java.util.Set;
  */
 public class BrowserSettingsActivity extends Activity {
     static final String EXTRA_SECTION = "section";
-    static final int SEC_GENERAL = 0, SEC_PRIVACY = 1, SEC_SITES = 2, SEC_HISTORY = 3, SEC_DOWNLOADS = 4, SEC_PRIVATE = 5, SEC_EXIT = 6, SEC_PASSWORDS = 7;
+    static final int SEC_GENERAL = 0, SEC_PRIVACY = 1, SEC_SITES = 2, SEC_HISTORY = 3, SEC_DOWNLOADS = 4, SEC_PRIVATE = 5, SEC_EXIT = 6, SEC_PASSWORDS = 7, SEC_ADVANCED = 8;
     private static final int REQ_LIBRARY = 81;
 
     static void open(Activity a, int section) {
@@ -33,7 +33,7 @@ public class BrowserSettingsActivity extends Activity {
 
     private LinearLayout body;
     private ScrollView scroll;
-    private final View[] sections = new View[8];
+    private final View[] sections = new View[9];
 
     private int dp(float v) {
         return Ui.dp(this, v);
@@ -231,6 +231,9 @@ public class BrowserSettingsActivity extends Activity {
         row(T.t("History"), T.t("Search, open or delete pages you visited"), String.valueOf(BrowserData.history().size()), v -> library(0));
         row(T.t("Bookmarks"), T.t("Edit, delete or open your bookmarks"), String.valueOf(BrowserData.bookmarks().size()), v -> library(1));
         row(T.t("Clear history…"), T.t("Last hour, today, last 7 days, last 4 weeks or all"), null, v -> clearHistoryRange());
+        row(T.t("Bookmark folders"), T.t("In Bookmarks: + Folder; hold a bookmark → Move to folder"), String.valueOf(BrowserData.folders().size()), v -> library(1));
+        row(T.t("Import bookmarks"), T.t("A bookmarks .html file from Chrome, Firefox, Edge, Brave…"), null, v -> libraryAction("import"));
+        row(T.t("Export bookmarks"), T.t("Save as bookmarks .html — opens in any browser"), null, v -> libraryAction("export"));
 
         // ── Downloads
         section(SEC_DOWNLOADS, "download", T.t("Downloads"));
@@ -247,6 +250,27 @@ public class BrowserSettingsActivity extends Activity {
                 v -> BrowserPasswords.manager(this));
         toggle(T.t("Offer to save passwords"), T.t("Encrypted with this phone's key store; never in backups"), "b_pw_on", true, null);
         toggle(T.t("Fingerprint before filling"), T.t("Ask for fingerprint, face or screen lock to fill a password"), "b_pw_auth", true, null);
+
+        // ── Advanced: user scripts, sync with the TV
+        section(SEC_ADVANCED, "code", T.t("Advanced"));
+        row(T.t("User scripts & styles"), T.t("Your own JavaScript / CSS on the sites you choose; installs .user.js links"),
+                String.valueOf(BrowserScripts.all().size()), v -> BrowserScripts.manager(this, null, this::draw));
+        toggle(T.t("Run user scripts"), T.t("Switch all of them off at once"), "b_scripts_on", true, null);
+        if (!Ui.isTv(this)) {
+            row(T.t("Sync with TV"), T.t("Bookmarks, folders, user scripts and open tabs with the paired TV"),
+                    BrowserSync.canSync() ? Store.getStr("last_tv", "") : T.t("No TV paired"),
+                    v -> BrowserSync.panel(this, u -> {
+                        setResult(RESULT_OK, new Intent().putExtra(BrowserLibraryActivity.RESULT_URL, u)
+                                .putExtra(BrowserLibraryActivity.RESULT_NEW_TAB, true));
+                        finish();
+                    }));
+            toggle(T.t("Automatic sync with TV"), T.t("Both ways when you leave the browser (at most every 10 minutes)"), "b_sync_auto", false, null);
+        } else {
+            TextView si = text(13, Ui.DIM, false);
+            si.setText(T.t("Sync with the phone: on the phone open ZH Browser → Browser settings → Advanced → Sync with TV."));
+            si.setPadding(dp(12), dp(10), dp(12), dp(10));
+            card.addView(si);
+        }
 
         // ── Private tabs
         section(SEC_PRIVATE, "eye-off", T.t("Private tabs"));
@@ -371,6 +395,11 @@ public class BrowserSettingsActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ history / bookmarks (open a page → back to the browser)
+
+    private void libraryAction(String action) {
+        startActivityForResult(new Intent(this, BrowserLibraryActivity.class).putExtra(BrowserLibraryActivity.EXTRA_TAB, 1)
+                .putExtra(BrowserLibraryActivity.EXTRA_ACTION, action), REQ_LIBRARY);
+    }
 
     private void library(int tab) {
         startActivityForResult(new Intent(this, BrowserLibraryActivity.class).putExtra(BrowserLibraryActivity.EXTRA_TAB, tab), REQ_LIBRARY);

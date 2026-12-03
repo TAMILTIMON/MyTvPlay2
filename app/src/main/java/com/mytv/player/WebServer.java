@@ -678,6 +678,9 @@ public class WebServer extends NanoHTTPD {
                             ? "Sent — open ZH Play on the TV if the browser doesn't appear" : "Opening the browser on the TV");
                 }
 
+                case "/bsync":                                 // ZH Browser: bookmarks, scripts and tabs sync with the phone
+                    return json(BrowserSync.handle(p).toString());
+
                 case "/state":
                     return json(state().toString());
 

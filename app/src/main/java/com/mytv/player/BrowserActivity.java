@@ -1186,6 +1186,7 @@ public class BrowserActivity extends AppCompatActivity {
                 }
                 injectMedia(v);
                 passwordsOnPage(v, url);
+                if (url != null && url.startsWith("http")) BrowserScripts.run(v, hosts.get(v), false);   // user scripts & styles
                 saveTabs();
                 String h = hosts.get(v);
                 if (Shield.enabled() && !Shield.siteOff(h)) {
@@ -1218,6 +1219,7 @@ public class BrowserActivity extends AppCompatActivity {
             @Override
             public void onProgressChanged(WebView v, int pr) {
                 if (pr >= 10) v.evaluateJavascript(SiteSettings.pageJs(hosts.get(v)), null);
+                if (pr >= 30 && pr < 100) BrowserScripts.run(v, hosts.get(v), true);    // user styles early (no flash)
                 String yh = hosts.get(v);
                 if (pr >= 5 && yh != null && yh.contains("youtube.com") && Shield.enabled() && !Shield.siteOff(yh) && Shield.ytSkip()) {
                     v.evaluateJavascript(Shield.youtubeJs(), null);
@@ -1788,6 +1790,7 @@ public class BrowserActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         stoppedAt = System.currentTimeMillis();
+        if (!tv) BrowserSync.auto();                                // Sync with TV → Automatic (at most every 10 min)
     }
 
     @Override
@@ -2467,7 +2470,15 @@ public class BrowserActivity extends AppCompatActivity {
                     String[] app = BrowserExtras.appFor(this, u);
                     if (app == null || !BrowserExtras.openInApp(this, u, app[0]))
                         UiKit.makeToast(this, T.t("No app on this phone opens this page"), Toast.LENGTH_SHORT).show();
-                }}
+                }},
+                {"info", T.t("Page info"), (Runnable) () -> {                                                     // 43
+                    Integer nb = pageBlocked.get(web);
+                    BrowserTools.pageInfo(this, web, nb == null ? 0 : nb, () -> SiteSettings.show(this, hosts.get(web), () -> web.reload()),
+                            () -> BrowserTools.viewSource(this, web));
+                }},
+                {"code", T.t("Page source"), (Runnable) () -> BrowserTools.viewSource(this, web)},               // 44
+                {"code", T.t("User scripts & styles"), (Runnable) () -> BrowserScripts.manager(this, hosts.get(web), null)}, // 45
+                {"folder-sync", T.t("Sync with TV"), (Runnable) () -> BrowserSync.panel(this, this::newTab)}       // 46
         };
 
         LinearLayout quick = new LinearLayout(this);
@@ -2526,6 +2537,8 @@ public class BrowserActivity extends AppCompatActivity {
                 {13, T.t("Desktop site"), T.t(desk ? "On" : "Off"), desk ? 1 : 0, false},
                 {"§", T.t("Page tools")},
                 {27, T.t("Translate page"), T.t("Whole page into") + " " + BrowserTools.langName(BrowserTools.translateLang()), -1, false},
+                {43, T.t("Page info"), T.t("Secure?, certificate, cookies, trackers"), -1, false},
+                {44, T.t("Page source"), null, -1, false},
                 {28, T.t("Reader mode"), T.t("Just the article — bigger text, no ads"), -1, false},
                 {29, T.t(BrowserTools.reading() ? "Read aloud — playing" : "Read aloud"), T.t("The phone reads the page to you"), -1, false},
                 {30, T.t("Save page offline"), T.t("Read later without internet"), -1, false},
@@ -2548,6 +2561,9 @@ public class BrowserActivity extends AppCompatActivity {
                 {18, T.t("Clear data"), T.t("History, cookies, cache"), -1, true},
                 {"§", T.t("Browser")},
                 {26, T.t("Browser settings"), T.t("Search engine, cookies, site data, downloads, history, clear on exit"), -1, false},
+                {45, T.t("User scripts & styles"), BrowserScripts.countFor(hosts.get(web)) > 0
+                        ? BrowserScripts.countFor(hosts.get(web)) + " " + T.t("running on this site") : T.t("Your own JavaScript / CSS on sites"), -1, false},
+                {46, T.t("Sync with TV"), T.t("Bookmarks, scripts and open tabs"), -1, false},
                 {37, T.t("Recently closed tabs"), BrowserExtras.closedList().size() + "", -1, false},
                 {38, T.t("Saved passwords"), T.t("Fingerprint protected"), -1, false},
                 {40, T.t("Night light"), T.t(BrowserExtras.nightOn() ? "On" : "Off"), -1, false},
@@ -2634,7 +2650,7 @@ public class BrowserActivity extends AppCompatActivity {
                 continue;
             }
             if (i == 15 && tv) continue;
-            if (tv && (i == 34 || i == 35 || i == 32 || i == 42)) continue;
+            if (tv && (i == 34 || i == 35 || i == 32 || i == 42 || i == 46)) continue;
             if (i == 41 && !BrowserExtras.blockImages(this)) continue;   // only when images are being blocked
             if (i == 39 && (cur == null || BrowserPasswords.forHost(hosts.get(web)).isEmpty())) continue;      // need a camera / printing / big memory: phone only
             final Runnable run = (Runnable) it[i][2];
@@ -3213,6 +3229,10 @@ public class BrowserActivity extends AppCompatActivity {
             return true;
         }
         String l = u.toLowerCase(Locale.US);
+        if (BrowserScripts.isUserScript(u)) {                          // a .user.js link: offer to install it
+            BrowserScripts.install(this, u, hosts.get(web), null);
+            return true;
+        }
         if (l.startsWith("magnet:") || Formats.isTorrent(u)) {
             // tap on magnet/torrent → show the full menu including Seedr
             showMagnetMenu(u);

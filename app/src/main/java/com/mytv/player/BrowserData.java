@@ -22,6 +22,7 @@ public final class BrowserData {
         public String title = "", url = "";
         public long time;        // last visit / added
         public int visits = 1;
+        public String folder = "";   // bookmark folder ("" = no folder)
     }
 
     private static final int MAX_HISTORY = 3000;
@@ -135,9 +136,101 @@ public final class BrowserData {
             JSONArray a = new JSONArray(js);
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
-                l.add(entry(o.optString("t"), o.optString("u"), o.optLong("w")));
+                Entry e = entry(o.optString("t"), o.optString("u"), o.optLong("w"));
+                e.folder = o.optString("f", "");
+                l.add(e);
             }
         } catch (Exception ignored) {
+        }
+        return l;
+    }
+
+    /** Bookmark folders: the ones in use plus empty ones the user made. */
+    public static synchronized List<String> folders() {
+        java.util.LinkedHashSet<String> f = new java.util.LinkedHashSet<>();
+        try {
+            JSONArray a = new JSONArray(Store.getStr("bm_folders", "[]"));
+            for (int i = 0; i < a.length(); i++) if (!a.getString(i).isEmpty()) f.add(a.getString(i));
+        } catch (Exception ignored) {
+        }
+        for (Entry e : bookmarks()) if (e.folder != null && !e.folder.isEmpty()) f.add(e.folder);
+        return new ArrayList<>(f);
+    }
+
+    public static synchronized void saveFolders(List<String> l) {
+        Store.putStr("bm_folders", new JSONArray(l).toString());
+    }
+
+    public static synchronized void addFolder(String name) {
+        List<String> l = folders();
+        if (!l.contains(name)) l.add(name);
+        saveFolders(l);
+    }
+
+    public static synchronized void renameFolder(String from, String to) {
+        List<Entry> l = bookmarks();
+        for (Entry e : l) if (from.equals(e.folder)) e.folder = to;
+        saveBookmarks(l);
+        List<String> f = folders();
+        int i = f.indexOf(from);
+        if (i >= 0) f.set(i, to);
+        saveFolders(f);
+    }
+
+    /** Deletes the folder; its bookmarks stay, without a folder (or are deleted too). */
+    public static synchronized void deleteFolder(String name, boolean withBookmarks) {
+        List<Entry> l = bookmarks();
+        for (int i = l.size() - 1; i >= 0; i--) {
+            if (!name.equals(l.get(i).folder)) continue;
+            if (withBookmarks) l.remove(i);
+            else l.get(i).folder = "";
+        }
+        saveBookmarks(l);
+        List<String> f = folders();
+        f.remove(name);
+        saveFolders(f);
+    }
+
+    /** Adds bookmarks that aren't there yet (same address = same bookmark). Returns how many were added. */
+    public static synchronized int mergeBookmarks(List<Entry> in) {
+        List<Entry> l = bookmarks();
+        java.util.Map<String, Entry> have = new java.util.HashMap<>();
+        for (Entry e : l) have.put(e.url, e);
+        int added = 0;
+        for (Entry e : in) {
+            if (e.url == null || e.url.isEmpty()) continue;
+            Entry old = have.get(e.url);
+            if (old == null) {
+                l.add(e);
+                have.put(e.url, e);
+                added++;
+            } else if ((old.folder == null || old.folder.isEmpty()) && e.folder != null && !e.folder.isEmpty()) {
+                old.folder = e.folder;                         // keep the folder the other side gave it
+            }
+        }
+        saveBookmarks(l);
+        return added;
+    }
+
+    public static synchronized JSONArray bookmarksJson() {
+        JSONArray a = new JSONArray();
+        for (Entry e : bookmarks()) {
+            try {
+                a.put(new JSONObject().put("t", e.title).put("u", e.url).put("w", e.time).put("f", e.folder == null ? "" : e.folder));
+            } catch (Exception ignored) {
+            }
+        }
+        return a;
+    }
+
+    public static List<Entry> bookmarksFrom(JSONArray a) {
+        List<Entry> l = new ArrayList<>();
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o == null) continue;
+            Entry e = entry(o.optString("t"), o.optString("u"), o.optLong("w"));
+            e.folder = o.optString("f", "");
+            l.add(e);
         }
         return l;
     }
@@ -154,7 +247,7 @@ public final class BrowserData {
         JSONArray a = new JSONArray();
         for (Entry e : l) {
             try {
-                a.put(new JSONObject().put("t", e.title).put("u", e.url).put("w", e.time));
+                a.put(new JSONObject().put("t", e.title).put("u", e.url).put("w", e.time).put("f", e.folder == null ? "" : e.folder));
             } catch (Exception ignored) {
             }
         }
