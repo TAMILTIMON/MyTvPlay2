@@ -366,7 +366,8 @@ final class BrowserTools {
     static void showQr(Activity a, String url) {
         if (url == null || url.isEmpty()) return;
         try {
-            Bitmap b = QrCode.of(url).bitmap(10);
+            final Bitmap b = QrCode.make(url, 600);                     // the app's QR maker (ZXing)
+            if (b == null) throw new IllegalArgumentException("too long");
             ImageView iv = new ImageView(a);
             iv.setImageBitmap(b);
             iv.setAdjustViewBounds(true);
