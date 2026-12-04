@@ -77,6 +77,8 @@ public class LedActivity extends Activity {
     private TextView fxNumber, fxSaved;
     private String pendingMode;
     private LinearLayout switches;                               // quick on/off tiles
+    private LinearLayout aiBox;                                  // 🧠 AI scene engine tile (top of the screen)
+    private TextView aiLine;
     private int sceneCat = -1;                                   // scene modes: category shown (-1 = all)
     static final int ON_GREEN = 0xFF22C55E, OFF_RED = 0xFFEF4444;
     private boolean screenShown;
@@ -326,6 +328,28 @@ public class LedActivity extends Activity {
         head.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
         head.addView(UiKit.darkButton(this, "settings", 42, false, v -> goController()), new LinearLayout.LayoutParams(dp(42), dp(42)));
         body.addView(head);
+
+        // ── 🧠 AI scene engine: its own switch, right at the top
+        LinearLayout aic = card();
+        LinearLayout air = new LinearLayout(this);
+        air.setGravity(Gravity.CENTER_VERTICAL);
+        aiBox = new LinearLayout(this);
+        air.addView(aiBox, new LinearLayout.LayoutParams(dp(112), dp(114)));
+        LinearLayout aiTexts = new LinearLayout(this);
+        aiTexts.setOrientation(LinearLayout.VERTICAL);
+        aiTexts.setPadding(dp(14), 0, 0, 0);
+        TextView ait = text(16, Ui.TEXT, true);
+        ait.setText(T.t("AI scene engine"));
+        aiTexts.addView(ait);
+        TextView aid = text(12, Ui.DIM, false);
+        aid.setText(T.t("Recognises the movie's scene — rain, sea, snow, forest, fire, fireworks, sports, party, fight, space — and plays the matching scene light. Runs on this TV, no internet."));
+        aid.setPadding(0, dp(3), 0, dp(6));
+        aiTexts.addView(aid);
+        aiLine = text(13, Ui.TEXT, false);
+        aiTexts.addView(aiLine);
+        air.addView(aiTexts, new LinearLayout.LayoutParams(0, -2, 1));
+        aic.addView(air);
+        addCard(body, aic);
 
         // ── device card: name · power, live TV picture, connected
         LinearLayout dev = card();
@@ -594,6 +618,7 @@ public class LedActivity extends Activity {
         drawTiles();
         drawModePanel();
         drawSwitches();
+        drawAi();
         drawLab();
         motionVal.setText(T.t(C.motionOn() ? "On" : "Off"));
         drawScenes();
@@ -618,6 +643,7 @@ public class LedActivity extends Activity {
         statusLine.setText(st);
         showSeen();
         showMoodNow();
+        if (aiLine != null) aiLine.setText(C.aiStatus());
         showCamera();
         if (C.screenActive() != screenShown) drawScreen();
         else if (screenVal.getText().length() == 0) drawScreen();
@@ -792,6 +818,28 @@ public class LedActivity extends Activity {
             lp.setMargins(0, dp(4), dp(10), dp(8));
             tiles.addView(t, lp);
         }
+    }
+
+    // ================================================================== 🧠 AI scene engine switch
+
+    private void drawAi() {
+        if (aiBox == null) return;
+        boolean had = aiBox.findFocus() != null;
+        aiBox.removeAllViews();
+        final boolean on = C.aiOn();
+        LinearLayout t = tile("sparkles", T.t("AI engine"), null, on, false, v -> {
+            boolean turnOn = !C.aiOn();
+            C.set("led_ai", turnOn);
+            if (turnOn && !C.scenesOn()) {                         // it plays through Movie effects
+                cinema();
+                C.set("led_scenes", true);
+            }
+            redraw();
+        });
+        aiBox.addView(t, new LinearLayout.LayoutParams(-1, -1));
+        if (had) t.requestFocus();
+        aiLine.setText(C.aiStatus());
+        aiLine.setTextColor(on ? Ui.TEXT : Ui.DIM);
     }
 
     // ================================================================== switches (tiles)
@@ -1183,7 +1231,9 @@ public class LedActivity extends Activity {
             {"neon", "disc-3", "Neon / party", "Many bright colours → follows them fast, pulsing", "1"},
             {"credits", "film", "End credits", "Black screen with text at the end of a video → dim warm white", "1"},
             {"forest", "trees", "Forest / green", "Mostly green picture (jungle, fields, trees) → Forest greens", "1"},
-            {"fight", "swords", "Fight", "Hits and clashes in the sound with lots of movement → Fight (red-white flicker). Needs the TV's sound", "1"}};
+            {"fight", "swords", "Fight", "Hits and clashes in the sound with lots of movement → Fight (red-white flicker). The AI engine also spots fights without sound", "1"},
+            {"stadium", "trophy", "Sports / stadium", "AI engine: a match, a stadium, a race → Stadium (green-white waves)", "1"},
+            {"fireworks", "party-popper", "Fireworks", "AI engine: fireworks → Diwali sparkle", "1"}};
 
     private void drawScenes() {
         int count = 0;

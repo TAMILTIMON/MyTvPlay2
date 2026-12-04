@@ -130,6 +130,8 @@ final class LedSync {
         o.forest = sceneOn("forest", true);
         o.fight = sceneOn("fight", true);
         o.look = sceneOn("look", true);
+        o.stadium = sceneOn("stadium", true);
+        o.fireworks = sceneOn("fireworks", true);
         o.neon = sceneOn("neon", true);
         o.credits = sceneOn("credits", true);
         return o;
@@ -247,6 +249,7 @@ final class LedSync {
 
     static synchronized void stop() {
         running = false;
+        LedAi.close();                                           // frees the AI model
         if (h != null) h.removeCallbacksAndMessages(null);
         if (thread != null) thread.quitSafely();
         thread = null;
@@ -436,18 +439,64 @@ final class LedSync {
         mainH.post(() -> {
             try {
                 View out = videoSurface(v);
+                boolean ai = aiWanted() && LedAi.due(System.currentTimeMillis());   // 🧠 a bigger copy for the AI engine now and then
                 if (out instanceof TextureView) {
                     Bitmap b = ((TextureView) out).getBitmap(48, 27);
                     if (b != null) take(b);
+                    if (ai) LedAi.look(((TextureView) out).getBitmap(AI_W, AI_H));
                 } else if (out instanceof SurfaceView && Build.VERSION.SDK_INT >= 24) {
                     final Bitmap b = Bitmap.createBitmap(48, 27, Bitmap.Config.ARGB_8888);
                     android.view.PixelCopy.request((SurfaceView) out, b, res -> {
                         if (res == android.view.PixelCopy.SUCCESS) take(b);
                     }, h != null ? h : mainH);
+                    if (ai) {
+                        final Bitmap big = Bitmap.createBitmap(AI_W, AI_H, Bitmap.Config.ARGB_8888);
+                        android.view.PixelCopy.request((SurfaceView) out, big, res -> {
+                            if (res == android.view.PixelCopy.SUCCESS && hasPictureBig(big)) LedAi.look(big);
+                        }, h != null ? h : mainH);
+                    }
                 }
             } catch (Throwable ignored) {
             }
         });
+    }
+
+    /** The AI engine's picture size (the model works on ~224 px; 16:9 keeps the whole frame). */
+    static final int AI_W = 224, AI_H = 126;
+
+    /** The AI scene engine runs only while movie effects are on (Cinematic) and the switch is on. */
+    static boolean aiWanted() {
+        return running && LedAi.enabled() && scenesOn() && movieOn();
+    }
+
+    /** For the screen: what the AI engine sees and how fast it is. */
+    static String aiStatus() {
+        if (!LedAi.enabled()) return T.t("Off — the colour rules guess the scenes");
+        if (LedAi.broken()) return T.t("Couldn't start on this device — the colour rules are used");
+        if (!scenesOn() || !cinematic()) return T.t("Waiting — needs Movie effects (Cinematic) on");
+        if (!running || OFF.equals(mode())) return T.t("Waiting — switch the lights on");
+        long now = System.currentTimeMillis();
+        if (!LedAi.fresh(now)) return T.t("Ready — start a movie (or Screen follow)");
+        int sc = LedAi.scene(now);
+        String what = sc != LedScenes.NONE ? LedScenes.name(sc) : LedAi.indoor(now) ? T.t("people / room — no scene light") : T.t("nothing special");
+        return T.t("Sees") + ": " + what + "  ·  " + LedAi.speedMs() + " ms"
+                + (LedAi.seen().isEmpty() ? "" : "\n" + LedAi.seen());
+    }
+
+    private static boolean hasPictureBig(Bitmap b) {
+        try {
+            int[] px = new int[b.getWidth() * b.getHeight()];
+            b.getPixels(px, 0, b.getWidth(), 0, 0, b.getWidth(), b.getHeight());
+            return hasPicture(px);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** A big screen-follow frame for the AI engine (only when ZH Play's own player isn't the picture source). */
+    static void aiScreen(int[] px, int w, int h) {
+        if (playerUsable || !aiWanted() || !hasPicture(px)) return;
+        LedAi.look(px, w, h);
     }
 
     private static void take(Bitmap b) {
@@ -789,6 +838,8 @@ final class LedSync {
             o.put("bright", brightness());
             o.put("smooth", smoothness());
             o.put("scene", sceneId());
+            o.put("ai", LedAi.enabled());
+            o.put("aiSees", aiStatus());
             o.put("sceneSpeed", sceneSpeed());
             o.put("mood", moodPick());
             o.put("moodNow", moodLabel());
@@ -814,7 +865,7 @@ final class LedSync {
             String[][] keys = {{"lightning", "1"}, {"fire", "1"}, {"police", "1"}, {"heart", "1"}, {"breath", "0"}, {"strobe", "0"},
                     {"horror", "1"}, {"gunfire", "0"}, {"underwater", "1"}, {"sunset", "1"}, {"night", "1"}, {"snow", "1"},
                     {"space", "1"}, {"rain", "1"}, {"neon", "1"}, {"credits", "1"},
-                    {"forest", "1"}, {"fight", "1"}, {"look", "1"}};
+                    {"forest", "1"}, {"fight", "1"}, {"look", "1"}, {"stadium", "1"}, {"fireworks", "1"}};
             for (String[] k : keys) sc.put(k[0], sceneOn(k[0], "1".equals(k[1])));
             o.put("sc", sc);
         } catch (Exception ignored) {
@@ -903,7 +954,7 @@ final class LedSync {
                     Store.putStr(k, val);
                     return "";
                 }
-                boolean isBool = k.startsWith("led_sc_") || k.equals("led_scenes") || k.equals("led_motion")
+                boolean isBool = k.startsWith("led_sc_") || k.equals("led_scenes") || k.equals("led_motion") || k.equals("led_ai")
                         || k.equals("led_screen") || k.equals("led_camera");
                 if (isBool) {
                     Store.putBool(k, "1".equals(val));

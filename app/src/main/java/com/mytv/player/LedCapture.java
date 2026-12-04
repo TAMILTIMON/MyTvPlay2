@@ -33,6 +33,8 @@ final class LedCapture {
     }
 
     static final int W = 64, H = 36;
+    /** The copy is made at this size; the lights use a 64×36 version of it, the AI scene engine the whole of it. */
+    static final int BW = 224, BH = 126;
 
     private static MediaProjection projection;
     private static VirtualDisplay display;
@@ -76,11 +78,11 @@ final class LedCapture {
                     soundActive = false;
                 }
             }, h);
-            reader = ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 2);
+            reader = ImageReader.newInstance(BW, BH, PixelFormat.RGBA_8888, 2);
             reader.setOnImageAvailableListener(r -> frame(r), h);
-            int dpi = Math.max(1, c.getResources().getDisplayMetrics().densityDpi * W
+            int dpi = Math.max(1, c.getResources().getDisplayMetrics().densityDpi * BW
                     / Math.max(1, c.getResources().getDisplayMetrics().widthPixels));
-            display = projection.createVirtualDisplay("ZHPlayLed", W, H, dpi,
+            display = projection.createVirtualDisplay("ZHPlayLed", BW, BH, dpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, h);
             active = true;
             startSound(c);
@@ -129,17 +131,27 @@ final class LedCapture {
             Image.Plane p = img.getPlanes()[0];
             ByteBuffer b = p.getBuffer();
             int ps = p.getPixelStride(), rs = p.getRowStride();
-            int w = Math.min(W, img.getWidth()), h = Math.min(H, img.getHeight());
+            int iw = img.getWidth(), ih = img.getHeight();
+            int w = Math.min(W, iw), h = Math.min(H, ih);
             if (px.length != w * h) px = new int[w * h];
             boolean anyLight = false;
-            for (int y = 0; y < h; y++)
+            for (int y = 0; y < h; y++)                              // 64×36 for the lights (every few pixels)
                 for (int x = 0; x < w; x++) {
-                    int o = y * rs + x * ps;
+                    int o = (y * ih / h) * rs + (x * iw / w) * ps;
                     int rr = b.get(o) & 255, gg = b.get(o + 1) & 255, bb = b.get(o + 2) & 255;
                     if ((rr | gg | bb) > 2) anyLight = true;
                     px[y * w + x] = 0xFF000000 | (rr << 16) | (gg << 8) | bb;
                 }
             if (anyLight) LedSync.screenFrame(px, w, h, now);     // all black = protected video: keep the last colour
+            if (anyLight && LedSync.aiWanted() && LedAi.due(now)) {   // 🧠 the whole copy for the AI scene engine
+                int[] big = new int[iw * ih];
+                for (int y = 0; y < ih; y++)
+                    for (int x = 0; x < iw; x++) {
+                        int o = y * rs + x * ps;
+                        big[y * iw + x] = 0xFF000000 | ((b.get(o) & 255) << 16) | ((b.get(o + 1) & 255) << 8) | (b.get(o + 2) & 255);
+                    }
+                LedSync.aiScreen(big, iw, ih);
+            }
         } catch (Throwable ignored) {
         } finally {
             if (img != null) img.close();

@@ -108,6 +108,10 @@ dependencies {
     // Stickers: cuts the person out of a photo, on the phone, offline (Google ML Kit, bundled model)
     implementation 'com.google.mlkit:segmentation-selfie:16.0.0-beta6'
 
+    // LED strip AI scene engine: recognises rain, sea, snow, forest, fire, sports, party… in the movie,
+    // on the TV, offline (Google ML Kit image labelling, bundled model, ~6 MB)
+    implementation 'com.google.mlkit:image-labeling:17.0.7'
+
     // VLC engine: plays almost every format/codec, equalizer, volume boost, subtitles, tracks.
     implementation 'org.videolan.android:libvlc-all:3.6.2'
 

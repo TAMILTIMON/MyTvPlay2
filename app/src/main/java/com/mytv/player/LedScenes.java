@@ -16,7 +16,7 @@ final class LedScenes {
 
     static final int NONE = 0, LIGHTNING = 1, BOOM = 2, STROBE = 3, POLICE = 4, FIRE = 5, HEART = 6, BREATH = 7,
             HORROR = 8, GUNFIRE = 9, UNDERWATER = 10, SUNSET = 11, NIGHT = 12, SNOW = 13, SPACE = 14, RAIN = 15,
-            NEON = 16, CREDITS = 17, FOREST = 18, FIGHT = 19;
+            NEON = 16, CREDITS = 17, FOREST = 18, FIGHT = 19, STADIUM = 20, FIREWORKS = 21;
 
     // ------------------------------------------------------------------ what the picture shows
 
@@ -144,7 +144,23 @@ final class LedScenes {
         int pick = credits > 0.6f ? CREDITS : aqua > 0.6f ? UNDERWATER : snow > 0.6f ? SNOW : spots > 0.6f ? SPACE
                 : nightBlue > 0.6f ? NIGHT : rainy > 0.6f ? RAIN : gold > 0.6f ? SUNSET : neon > 0.6f ? NEON
                 : forest > 0.6f ? FOREST : NONE;
-        if (pick != ambient && (ambient == NONE || now - ambientSince > 3000 || pick != NONE && score(ambient) < 0.4f)) {
+        // 🧠 the AI scene engine (when on) knows WHAT KIND of scene it is; the colour rules only fill in
+        boolean aiDriven = false;
+        if (LedAi.fresh(now)) {
+            int ai = LedAi.scene(now);
+            if (ai != NONE && ai != FIRE && ai != FIGHT) {
+                pick = ai;
+                aiDriven = true;
+            } else if (ai == NONE) {
+                if (LedAi.indoor(now)) {                                   // people in a room: no nature scene
+                    if (pick != CREDITS && pick != NEON) pick = NONE;
+                } else if (!LedAi.outdoor(now) && pick != CREDITS && pick != NEON && pick != NIGHT && score(pick) < 0.85f) {
+                    pick = NONE;                                            // the engine sees nothing like it: only a very clear match
+                }
+                aiDriven = true;
+            } else pick = NONE;                                             // fire / fight: played as moments (below)
+        }
+        if (pick != ambient && (aiDriven || ambient == NONE || now - ambientSince > 3000 || pick != NONE && score(ambient) < 0.4f)) {
             ambient = pick;                                             // hold each one ≥ 3 s
             ambientSince = now;
         } else if (pick == NONE && ambient != NONE && score(ambient) < 0.3f) {
@@ -231,7 +247,7 @@ final class LedScenes {
     static final class On {
         boolean lightning = true, fire = true, police = true, heart = true, breath, strobe;
         boolean horror = true, gunfire, underwater = true, sunset = true, night = true, snow = true, space = true,
-                rain = true, neon = true, credits = true, forest = true, fight = true;
+                rain = true, neon = true, credits = true, forest = true, fight = true, stadium = true, fireworks = true;
         /** Detected scenes play the matching one of the 64 scenes (Rain → rain glow, Sunset → Sunset…). */
         boolean look = true;
     }
@@ -272,12 +288,14 @@ final class LedScenes {
         }
         boolean fresh = now - lastFrameAt < 1500;
         // a fight scene
-        if (on.fight && picture && fresh && now < fightUntil)
+        boolean aiFight = LedAi.scene(now) == FIGHT && motionSlow > 6f;      // the engine sees a fight + things move
+        boolean aiFire = LedAi.scene(now) == FIRE;
+        if (on.fight && picture && fresh && (now < fightUntil || aiFight))
             return look(on.look ? sceneFight : -1, null, now, r, g, b, level, FIGHT, 255, 40, 20, 0.9f);
         // fire flicker
-        if (on.fire && picture && fresh && fireFrac > 0.3f && fireFlicker > 0.015f && on.look)
+        if (on.fire && picture && fresh && (aiFire || fireFrac > 0.3f && fireFlicker > 0.015f) && on.look)
             return look(sceneFire, null, now, r, g, b, level, FIRE, 0, 0, 0, 0);
-        if (on.fire && picture && fresh && fireFrac > 0.3f && fireFlicker > 0.015f) {
+        if (on.fire && picture && fresh && (aiFire || fireFrac > 0.3f && fireFlicker > 0.015f)) {
             double s = Math.sin(now / 37.0) * 0.5 + Math.sin(now / 91.0 + 1.7) * 0.3 + Math.sin(now / 13.0 + 0.4) * 0.2;
             float f = (float) (s + 1) / 2;                               // 0..1, irregular
             return out(255, Math.round(55 + 95 * f), Math.round(8 * f), 0.5f + 0.5f * f, 1, FIRE);
@@ -312,6 +330,12 @@ final class LedScenes {
                     break;
                 case FOREST:
                     if (on.forest) return look(sceneForest, null, now, r, g, b, level, FOREST, 0, 0, 0, 0);
+                    break;
+                case STADIUM:
+                    if (on.stadium) return look(sceneStadium, null, now, r, g, b, level, STADIUM, 0, 0, 0, 0);
+                    break;
+                case FIREWORKS:
+                    if (on.fireworks) return look(sceneFireworks, null, now, r, g, b, level, FIREWORKS, 0, 0, 0, 0);
                     break;
                 default:
                     break;                                              // end credits: the dim warm look below
@@ -356,6 +380,15 @@ final class LedScenes {
                 case FOREST:
                     if (on.forest) return out(40, 200, 60, 0.7f, 0, FOREST);
                     break;
+                case STADIUM:
+                    if (on.stadium) return out(60, 230, 90, 0.8f, 0, STADIUM);
+                    break;
+                case FIREWORKS:
+                    if (on.fireworks) {
+                        float pu = (float) ((Math.sin(now / 90.0) + 1) / 2);
+                        return out(r, g, b, Math.min(1f, Math.max(level, 0.6f) * (0.7f + 0.3f * pu)), 1, FIREWORKS);
+                    }
+                    break;
                 case NEON:
                     if (on.neon) {                                        // jump straight to the picture's colours, pulsing
                         float pu = (float) ((Math.sin(now / 120.0) + 1) / 2);
@@ -384,7 +417,8 @@ final class LedScenes {
             sceneStars = LedSceneModes.find("Starry sky"), sceneMoon = LedSceneModes.find("Moonlight"),
             sceneStorm = LedSceneModes.find("Rainstorm"), sceneSunset = LedSceneModes.find("Sunset"),
             sceneNeon = LedSceneModes.find("Neon night"), sceneForest = LedSceneModes.find("Forest"),
-            sceneFire = LedSceneModes.find("Fireplace"), sceneFight = LedSceneModes.find("Fight");
+            sceneFire = LedSceneModes.find("Fireplace"), sceneFight = LedSceneModes.find("Fight"),
+            sceneStadium = LedSceneModes.find("Stadium"), sceneFireworks = LedSceneModes.find("Diwali");
     private static int lookWhich = NONE;
     private static long lookSince;
 
@@ -433,6 +467,10 @@ final class LedScenes {
                 return "Fireplace";
             case FIGHT:
                 return "Fight";
+            case STADIUM:
+                return "Stadium";
+            case FIREWORKS:
+                return "Diwali";
             default:
                 return "";
         }
@@ -481,7 +519,7 @@ final class LedScenes {
             case GUNFIRE:
                 return T.t("Gunfire");
             case UNDERWATER:
-                return T.t("Underwater");
+                return T.t("Sea / underwater");
             case SUNSET:
                 return T.t("Sunrise / sunset");
             case NIGHT:
@@ -500,6 +538,10 @@ final class LedScenes {
                 return T.t("Forest / green");
             case FIGHT:
                 return T.t("Fight");
+            case STADIUM:
+                return T.t("Sports / stadium");
+            case FIREWORKS:
+                return T.t("Fireworks");
             default:
                 return "";
         }
@@ -516,6 +558,7 @@ final class LedScenes {
         aqua = gold = nightBlue = snow = spots = rainy = neon = credits = forest = 0;
         fightUntil = loudSince = 0;
         lookWhich = NONE;
+        LedAi.reset();
         ambient = NONE;
         ambientSince = 0;
         pn = 0;
