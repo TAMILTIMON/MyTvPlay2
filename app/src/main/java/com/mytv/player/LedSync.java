@@ -126,7 +126,10 @@ final class LedSync {
         o.night = sceneOn("night", true);
         o.snow = sceneOn("snow", true);
         o.space = sceneOn("space", true);
-        o.rain = sceneOn("rain", false);
+        o.rain = sceneOn("rain", true);
+        o.forest = sceneOn("forest", true);
+        o.fight = sceneOn("fight", true);
+        o.look = sceneOn("look", true);
         o.neon = sceneOn("neon", true);
         o.credits = sceneOn("credits", true);
         return o;
@@ -417,7 +420,10 @@ final class LedSync {
                 : COLOR.equals(mode()) ? T.t("Solid colour")
                 : LedCapture.wanted() && !LedCapture.active() ? T.t("Screen follow is waiting for permission — open LED strip and allow it again")
                 : T.t("On — start a video in ZH Play to follow its colours");
-        if (scene != LedScenes.NONE && LedStrip.connected()) status = LedScenes.name(scene) + "  ·  " + status;
+        if (scene != LedScenes.NONE && LedStrip.connected()) {
+            String lk = sceneOn("look", true) ? LedScenes.lookName(scene) : "";
+            status = LedScenes.name(scene) + (lk.isEmpty() ? "" : " → " + T.t("scene") + " " + T.t(lk)) + "  ·  " + status;
+        }
         if (movie && LedStrip.connected() && !moodLabel().isEmpty()) status += "  ·  " + T.t("Mood") + ": " + moodLabel();
     }
 
@@ -807,7 +813,8 @@ final class LedSync {
             org.json.JSONObject sc = new org.json.JSONObject();
             String[][] keys = {{"lightning", "1"}, {"fire", "1"}, {"police", "1"}, {"heart", "1"}, {"breath", "0"}, {"strobe", "0"},
                     {"horror", "1"}, {"gunfire", "0"}, {"underwater", "1"}, {"sunset", "1"}, {"night", "1"}, {"snow", "1"},
-                    {"space", "1"}, {"rain", "0"}, {"neon", "1"}, {"credits", "1"}};
+                    {"space", "1"}, {"rain", "1"}, {"neon", "1"}, {"credits", "1"},
+                    {"forest", "1"}, {"fight", "1"}, {"look", "1"}};
             for (String[] k : keys) sc.put(k[0], sceneOn(k[0], "1".equals(k[1])));
             o.put("sc", sc);
         } catch (Exception ignored) {

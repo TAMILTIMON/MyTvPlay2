@@ -11,7 +11,7 @@ final class LedSceneModes {
 
     // ways of moving
     static final int STATIC = 0, BREATHE = 1, CYCLE = 2, JUMP = 3, FLICKER = 4, STROBE = 5, PULSE = 6, WAVE = 7,
-            SPARKLE = 8, LIGHTNING = 9, POLICE = 10, SURGE = 11, CANDLE = 12, RAINBOW = 13;
+            SPARKLE = 8, LIGHTNING = 9, POLICE = 10, SURGE = 11, CANDLE = 12, RAINBOW = 13, RAINFALL = 14;
 
     static final String[] CATEGORIES = {"Sports", "Surge", "Party", "Fight", "Movie", "Relax", "Nature", "Festive", "Gaming"};
     static final String[] CATEGORY_ICONS = {"trophy", "waves", "party-popper", "swords", "clapperboard", "sofa", "trees", "sparkles", "gamepad-2"};
@@ -107,6 +107,15 @@ final class LedSceneModes {
             new Scene(8, "Alert", "siren", POLICE, 1000, 0xFF0000, 0x0030FF),
     };
 
+    /** Looks used only by the movie scene detection (not in the list of 64). */
+    static final Scene GENTLE_RAIN = new Scene(6, "Rain", "cloud-rain", RAINFALL, 90, 0x3C5AB4, 0x7890DC, 0xA0B4F0);
+
+    /** A scene's number by its name (-1 if there's none). */
+    static int find(String name) {
+        for (int i = 0; i < ALL.length; i++) if (ALL[i].name.equals(name)) return i;
+        return -1;
+    }
+
     static int count() {
         return ALL.length;
     }
@@ -164,7 +173,11 @@ final class LedSceneModes {
      * Returns {r, g, b, level 0..1, instant (1 = jump straight there)}.
      */
     static float[] frame(int i, long now, int speedPct) {
-        Scene s = get(i);
+        return frame(get(i), i, now, speedPct);
+    }
+
+    /** Any scene (also the movie-only looks); seed makes each scene's random sparkles its own. */
+    static float[] frame(Scene s, int i, long now, int speedPct) {
         int[] c = s.colors;
         int n = c.length;
         double p = now * (Math.max(20, speedPct) / 100.0) / s.period;     // steps so far
@@ -229,6 +242,11 @@ final class LedSceneModes {
             case CANDLE: {
                 float a = noise(p, 21);
                 return out(mix(c[0], c[Math.min(1, n - 1)], noise(p * 0.3, 5)), 0.6f + 0.35f * a, true);
+            }
+            case RAINFALL: {                                     // rain: cool blue-grey, many small soft drops
+                float base = 0.34f + 0.1f * noise(p * 0.05, 17);
+                float drop = hash(step * 11 + 3) > 0.8f ? 0.18f * (1 - f) : 0f;
+                return out(mix(c[0], c[Math.min(1, n - 1)], noise(p * 0.02, 29)), base + drop, true);
             }
             case RAINBOW: {
                 float hue = (float) ((p % 1.0) * 360.0);

@@ -1165,6 +1165,7 @@ public class LedActivity extends Activity {
     // ================================================================== 🎬 movie effects
 
     private static final String[][] SCENES = {
+            {"look", "party-popper", "Scene lights", "Detected scenes play the matching one of the 64 scenes: rain → rain glow (thunder → Rainstorm), sunset → Sunset, sea → Ocean, snow → Snowfall, forest → Forest, fire → Fireplace, fight → Fight, party → Neon night", "1"},
             {"lightning", "zap", "Lightning & explosions", "Sudden bright flash or a boom → white / fire-orange flash", "1"},
             {"fire", "flame", "Fire", "Flickering orange / red in the picture → fire flicker", "1"},
             {"police", "siren", "Police lights", "Red and blue lights taking turns → red ↔ blue blink", "1"},
@@ -1178,9 +1179,11 @@ public class LedActivity extends Activity {
             {"night", "moon", "Night / moonlight", "Dark blue scene → dim cool moonlight", "1"},
             {"snow", "snowflake", "Snow / ice", "Mostly white-blue scene → cool white shimmer", "1"},
             {"space", "orbit", "Space", "Black sky with small bright stars → deep purple with twinkles", "1"},
-            {"rain", "cloud-rain", "Rain / storm", "Grey-blue scene with movement everywhere → dim blue with soft flickers", "0"},
+            {"rain", "cloud-rain", "Rain / storm", "Grey-blue scene with movement everywhere → rain glow; with thunder or loud storm sound → Rainstorm", "1"},
             {"neon", "disc-3", "Neon / party", "Many bright colours → follows them fast, pulsing", "1"},
-            {"credits", "film", "End credits", "Black screen with text at the end of a video → dim warm white", "1"}};
+            {"credits", "film", "End credits", "Black screen with text at the end of a video → dim warm white", "1"},
+            {"forest", "trees", "Forest / green", "Mostly green picture (jungle, fields, trees) → Forest greens", "1"},
+            {"fight", "swords", "Fight", "Hits and clashes in the sound with lots of movement → Fight (red-white flicker). Needs the TV's sound", "1"}};
 
     private void drawScenes() {
         int count = 0;

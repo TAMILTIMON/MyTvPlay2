@@ -16,12 +16,12 @@ final class LedScenes {
 
     static final int NONE = 0, LIGHTNING = 1, BOOM = 2, STROBE = 3, POLICE = 4, FIRE = 5, HEART = 6, BREATH = 7,
             HORROR = 8, GUNFIRE = 9, UNDERWATER = 10, SUNSET = 11, NIGHT = 12, SNOW = 13, SPACE = 14, RAIN = 15,
-            NEON = 16, CREDITS = 17;
+            NEON = 16, CREDITS = 17, FOREST = 18, FIGHT = 19;
 
     // ------------------------------------------------------------------ what the picture shows
 
     private static float lumSlow = -1, motionSlow, fireFrac, fireFlicker, prevFireLum = -1;
-    private static float aqua, gold, nightBlue, snow, spots, rainy, neon, credits;   // smoothed scene scores 0..1
+    private static float aqua, gold, nightBlue, snow, spots, rainy, neon, credits, forest;   // smoothed scene scores 0..1
     private static float[] prevGray;
     private static long lightningAt, boomAt, strobeAt, policeUntil, darkSince, lastFrameAt;
     private static int ambient = NONE;
@@ -41,6 +41,7 @@ final class LedScenes {
     static synchronized void frame(int[] px, int w, int h, long now) {
         int n = w * h;
         double lum = 0, motion = 0, fireLum = 0, sat = 0, rr = 0, bb = 0;
+        int greenN = 0;
         int fire = 0, red = 0, blue = 0, aquaN = 0, goldN = 0, whiteN = 0, darkN = 0, spotN = 0, satN = 0,
                 lit = 0, blueLit = 0, moving = 0;
         int[] hueBins = new int[12];
@@ -78,6 +79,7 @@ final class LedScenes {
             }
             if (s > 0.35f && val > 0.2f && hue >= 165 && hue <= 215) aquaN++;
             if (s > 0.4f && val > 0.45f && hue >= 22 && hue <= 55) goldN++;
+            if (s > 0.3f && val > 0.15f && hue >= 75 && hue <= 160) greenN++;
             if (s < 0.18f && val > 0.72f) whiteN++;
             if (val > 0.75f && s < 0.5f) spotN++;
             if (s > 0.5f && val > 0.4f) {
@@ -136,10 +138,12 @@ final class LedScenes {
         spots += ((darkF > 0.75f && spotF > 0.001f && spotF < 0.03f && motionSlow < 2.5f ? 1 : 0) - spots) * k;
         rainy += ((lum > 0.08f && lum < 0.38f && sat < 0.2f && bb > rr && moving > n / 4 && motion < 45 ? 1 : 0) - rainy) * k;
         neon += ((sat > 0.5f && colours >= 4 && lum > 0.2f ? 1 : 0) - neon) * k;
+        forest += ((greenN / (float) n > 0.42f && aquaN / (float) n < 0.3f ? 1 : 0) - forest) * k;
         credits += ((progress > 0.88f && darkF > 0.75f && whiteF > 0.005f && whiteF < 0.2f && satN < n / 50 ? 1 : 0) - credits) * 0.08f;
 
         int pick = credits > 0.6f ? CREDITS : aqua > 0.6f ? UNDERWATER : snow > 0.6f ? SNOW : spots > 0.6f ? SPACE
-                : nightBlue > 0.6f ? NIGHT : rainy > 0.6f ? RAIN : gold > 0.6f ? SUNSET : neon > 0.6f ? NEON : NONE;
+                : nightBlue > 0.6f ? NIGHT : rainy > 0.6f ? RAIN : gold > 0.6f ? SUNSET : neon > 0.6f ? NEON
+                : forest > 0.6f ? FOREST : NONE;
         if (pick != ambient && (ambient == NONE || now - ambientSince > 3000 || pick != NONE && score(ambient) < 0.4f)) {
             ambient = pick;                                             // hold each one ≥ 3 s
             ambientSince = now;
@@ -176,6 +180,8 @@ final class LedScenes {
                 return gold;
             case NEON:
                 return neon;
+            case FOREST:
+                return forest;
             default:
                 return 0;
         }
@@ -187,7 +193,7 @@ final class LedScenes {
     private static float soundSlow = 0.05f;
     private static final long[] spikes = new long[8];
     private static int spikeN;
-    private static long gunUntil, lastSpike;
+    private static long gunUntil, lastSpike, fightUntil, loudSince;
 
     /** The TV's loudness (0..1) and whether this is a beat; ~15 a second (only when the sound can be heard). */
     static synchronized void sound(float raw, boolean beat, long now) {
@@ -205,7 +211,15 @@ final class LedScenes {
             int recent = 0;
             for (int i = 0; i < spikeN; i++) if (now - spikes[i] < 1300) recent++;
             if (recent >= 3) gunUntil = now + 700;
+            // a fight: hits / clashes again and again, lots of movement, not a dark scene
+            int hits = 0;
+            for (int i = 0; i < spikeN; i++) if (now - spikes[i] < 2500) hits++;
+            if (hits >= 2 && motionSlow > 10f && lumSlow > 0.12f) fightUntil = now + 2500;
         }
+        // a storm: loud for a while (rain + thunder in the sound)
+        if (raw > 0.22f) {
+            if (loudSince == 0) loudSince = now;
+        } else if (raw < 0.12f) loudSince = 0;
         soundSlow = soundSlow * 0.97f + raw * 0.03f;
         if (beat && raw > 0.3f) strobeAt = now;
         LedMood.sound(raw, spike, now);
@@ -217,7 +231,9 @@ final class LedScenes {
     static final class On {
         boolean lightning = true, fire = true, police = true, heart = true, breath, strobe;
         boolean horror = true, gunfire, underwater = true, sunset = true, night = true, snow = true, space = true,
-                rain, neon = true, credits = true;
+                rain = true, neon = true, credits = true, forest = true, fight = true;
+        /** Detected scenes play the matching one of the 64 scenes (Rain → rain glow, Sunset → Sunset…). */
+        boolean look = true;
     }
 
     /**
@@ -255,13 +271,52 @@ final class LedScenes {
             return redTurn ? out(255, 0, 0, 1f, 1, POLICE) : out(0, 40, 255, 1f, 1, POLICE);
         }
         boolean fresh = now - lastFrameAt < 1500;
+        // a fight scene
+        if (on.fight && picture && fresh && now < fightUntil)
+            return look(on.look ? sceneFight : -1, null, now, r, g, b, level, FIGHT, 255, 40, 20, 0.9f);
         // fire flicker
+        if (on.fire && picture && fresh && fireFrac > 0.3f && fireFlicker > 0.015f && on.look)
+            return look(sceneFire, null, now, r, g, b, level, FIRE, 0, 0, 0, 0);
         if (on.fire && picture && fresh && fireFrac > 0.3f && fireFlicker > 0.015f) {
             double s = Math.sin(now / 37.0) * 0.5 + Math.sin(now / 91.0 + 1.7) * 0.3 + Math.sin(now / 13.0 + 0.4) * 0.2;
             float f = (float) (s + 1) / 2;                               // 0..1, irregular
             return out(255, Math.round(55 + 95 * f), Math.round(8 * f), 0.5f + 0.5f * f, 1, FIRE);
         }
         // whole scenes
+        if (picture && fresh && ambient != NONE && on.look) {          // the matching one of the 64 scenes
+            switch (ambient) {
+                case UNDERWATER:
+                    if (on.underwater) return look(sceneOcean, null, now, r, g, b, level, UNDERWATER, 0, 0, 0, 0);
+                    break;
+                case SNOW:
+                    if (on.snow) return look(sceneSnow, null, now, r, g, b, level, SNOW, 0, 0, 0, 0);
+                    break;
+                case SPACE:
+                    if (on.space) return look(sceneStars, null, now, r, g, b, level, SPACE, 0, 0, 0, 0);
+                    break;
+                case NIGHT:
+                    if (on.night) return look(sceneMoon, null, now, r, g, b, level * 0.6f, NIGHT, 0, 0, 0, 0);
+                    break;
+                case RAIN:
+                    if (on.rain) {
+                        boolean storm = now - lightningAt < 30000 || (loudSince != 0 && now - loudSince > 4000);
+                        return storm ? look(sceneStorm, null, now, r, g, b, level, RAIN, 0, 0, 0, 0)
+                                : look(-1, LedSceneModes.GENTLE_RAIN, now, r, g, b, level, RAIN, 0, 0, 0, 0);
+                    }
+                    break;
+                case SUNSET:
+                    if (on.sunset) return look(sceneSunset, null, now, r, g, b, level, SUNSET, 0, 0, 0, 0);
+                    break;
+                case NEON:
+                    if (on.neon) return look(sceneNeon, null, now, r, g, b, level, NEON, 0, 0, 0, 0);
+                    break;
+                case FOREST:
+                    if (on.forest) return look(sceneForest, null, now, r, g, b, level, FOREST, 0, 0, 0, 0);
+                    break;
+                default:
+                    break;                                              // end credits: the dim warm look below
+            }
+        }
         if (picture && fresh && ambient != NONE) {
             double sl = Math.sin(now * Math.PI / 3000.0);                // a slow wave (6 s)
             switch (ambient) {
@@ -298,6 +353,9 @@ final class LedScenes {
                 case SUNSET:
                     if (on.sunset) return out(255, 135, 35, 0.65f + 0.3f * (float) ((sl + 1) / 2), 0, SUNSET);
                     break;
+                case FOREST:
+                    if (on.forest) return out(40, 200, 60, 0.7f, 0, FOREST);
+                    break;
                 case NEON:
                     if (on.neon) {                                        // jump straight to the picture's colours, pulsing
                         float pu = (float) ((Math.sin(now / 120.0) + 1) / 2);
@@ -318,6 +376,70 @@ final class LedScenes {
             return out(r, g, b, level * (float) (0.15 + 0.85 * s * s), 0, BREATH);
         }
         return out(r, g, b, level, 0, NONE);
+    }
+
+    // ------------------------------------------------------------------ the 64 scenes, played inside movies
+
+    private static final int sceneOcean = LedSceneModes.find("Ocean"), sceneSnow = LedSceneModes.find("Snowfall"),
+            sceneStars = LedSceneModes.find("Starry sky"), sceneMoon = LedSceneModes.find("Moonlight"),
+            sceneStorm = LedSceneModes.find("Rainstorm"), sceneSunset = LedSceneModes.find("Sunset"),
+            sceneNeon = LedSceneModes.find("Neon night"), sceneForest = LedSceneModes.find("Forest"),
+            sceneFire = LedSceneModes.find("Fireplace"), sceneFight = LedSceneModes.find("Fight");
+    private static int lookWhich = NONE;
+    private static long lookSince;
+
+    /**
+     * Plays a scene (by number, or a movie-only look) for the detected scene. It fades in over ~0.8 s from the
+     * picture's colour and keeps a little of the picture's colour in it, so it still belongs to the movie.
+     * id < 0 and sc == null: plain colour fr/fg/fb at level fl.
+     */
+    private static float[] look(int id, LedSceneModes.Scene sc, long now, int r, int g, int b, float level, int which,
+                                int fr, int fg, int fb, float fl) {
+        if (which != lookWhich) {
+            lookWhich = which;
+            lookSince = now;
+        }
+        float[] e;
+        if (sc != null) e = LedSceneModes.frame(sc, 90 + which, now, 100);
+        else if (id >= 0) e = LedSceneModes.frame(id, now, 100);
+        else e = new float[]{fr, fg, fb, fl, 1};
+        float in = Math.min(1f, (now - lookSince) / 800f);           // fade in
+        float keep = 0.15f + 0.85f * (1 - in);                         // the picture's share
+        float lv = Math.max(level * 0.35f, e[3]);
+        return out(Math.round(e[0] + (r - e[0]) * keep), Math.round(e[1] + (g - e[1]) * keep), Math.round(e[2] + (b - e[2]) * keep),
+                lv + (level - lv) * (1 - in), 1, which);
+    }
+
+    /** The scene look being played, for "What the lights see" (empty when none). */
+    static String lookName(int which) {
+        switch (which) {
+            case RAIN:
+                return now() - lightningAt < 30000 || (loudSince != 0 && now() - loudSince > 4000) ? "Rainstorm" : "Rain";
+            case UNDERWATER:
+                return "Ocean";
+            case SNOW:
+                return "Snowfall";
+            case SPACE:
+                return "Starry sky";
+            case NIGHT:
+                return "Moonlight";
+            case SUNSET:
+                return "Sunset";
+            case NEON:
+                return "Neon night";
+            case FOREST:
+                return "Forest";
+            case FIRE:
+                return "Fireplace";
+            case FIGHT:
+                return "Fight";
+            default:
+                return "";
+        }
+    }
+
+    private static long now() {
+        return System.currentTimeMillis();
     }
 
     private static void hsv(int ri, int gi, int bi, float[] o) {
@@ -374,6 +496,10 @@ final class LedScenes {
                 return T.t("Neon / party");
             case CREDITS:
                 return T.t("End credits");
+            case FOREST:
+                return T.t("Forest / green");
+            case FIGHT:
+                return T.t("Fight");
             default:
                 return "";
         }
@@ -387,7 +513,9 @@ final class LedScenes {
         prevFireLum = -1;
         prevGray = null;
         lightningAt = boomAt = strobeAt = policeUntil = darkSince = lastFrameAt = 0;
-        aqua = gold = nightBlue = snow = spots = rainy = neon = credits = 0;
+        aqua = gold = nightBlue = snow = spots = rainy = neon = credits = forest = 0;
+        fightUntil = loudSince = 0;
+        lookWhich = NONE;
         ambient = NONE;
         ambientSince = 0;
         pn = 0;
