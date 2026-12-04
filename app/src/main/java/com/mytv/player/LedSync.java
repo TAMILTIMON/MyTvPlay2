@@ -76,7 +76,27 @@ final class LedSync {
 
     /** ↔ Moving light: play a running effect when the action moves left / right. */
     static boolean motionOn() {
-        return cinematic() && Store.getBool("led_motion", false);
+        return cinematic() && Store.getBool("led_motion", false) && !aiOnly();
+    }
+
+    // ------------------------------------------------------------------ 🧠 AI scene engine: how it works with the rest
+
+    /** 1. AI mode (AI + the effects and rules) · 2. AI with Cam (the camera's picture helps the AI) · 3. AI only. */
+    static final int AI_MIX = 0, AI_CAM = 1, AI_ONLY = 2;
+
+    static int aiMode() {
+        int m = Store.getInt("led_ai_mode", AI_MIX);
+        return m < AI_MIX || m > AI_ONLY ? AI_MIX : m;
+    }
+
+    /** AI only: movie effects, mood and moving light are switched off; only the AI picks scene lights. */
+    static boolean aiOnly() {
+        return LedAi.enabled() && aiMode() == AI_ONLY;
+    }
+
+    /** AI with Cam: the camera pointed at the TV gives the AI its picture when ZH Play can't see the video. */
+    static boolean aiCamWanted() {
+        return aiWanted() && aiMode() == AI_CAM;
     }
 
     /**
@@ -104,7 +124,7 @@ final class LedSync {
 
     /** 🎬 Movie effects (lightning, fire, police lights, heartbeat, breathing, strobe). */
     static boolean scenesOn() {
-        return cinematic() && Store.getBool("led_scenes", true);
+        return cinematic() && Store.getBool("led_scenes", true) && !aiOnly();
     }
 
     static boolean sceneOn(String key, boolean def) {
@@ -139,7 +159,7 @@ final class LedSync {
 
     /** The movie's mood tints the glow (action, horror, romantic, happy, sad, mystery, calm). */
     static boolean moodOn() {
-        return cinematic() && moodPick() != MOOD_OFF;
+        return cinematic() && moodPick() != MOOD_OFF && !aiOnly();
     }
 
     static final int MOOD_OFF = -2;
@@ -387,11 +407,19 @@ final class LedSync {
             target = new int[]{Math.round(md[0]), Math.round(md[1]), Math.round(md[2])};
             level = md[3];
         }
-        if (scenesOn() || moodOn()) {
+        if (scenesOn() || moodOn() || aiOnly()) {
             float raw = soundOn() ? LedSound.raw() : LedSound.peek();
             if (raw >= 0) LedScenes.sound(raw, soundOn() && LedSound.beatNow(), now);
         }
-        if (scenesOn()) {
+        if (aiOnly()) {                                          // 🧠 AI only: nothing but the AI's scene lights
+            float[] e = LedScenes.applyAi(now, target[0], target[1], target[2], level, movie);
+            scene = (int) e[5];
+            if (scene != LedScenes.NONE) {
+                target = new int[]{(int) e[0], (int) e[1], (int) e[2]};
+                level = e[3];
+                instant = e[4] > 0;
+            }
+        } else if (scenesOn()) {
             float[] e = LedScenes.apply(now, target[0], target[1], target[2], level, movie, soundOn(), sceneFlags());
             scene = (int) e[5];
             if (scene != LedScenes.NONE) {
@@ -424,7 +452,7 @@ final class LedSync {
                 : LedCapture.wanted() && !LedCapture.active() ? T.t("Screen follow is waiting for permission — open LED strip and allow it again")
                 : T.t("On — start a video in ZH Play to follow its colours");
         if (scene != LedScenes.NONE && LedStrip.connected()) {
-            String lk = sceneOn("look", true) ? LedScenes.lookName(scene) : "";
+            String lk = aiOnly() || sceneOn("look", true) ? LedScenes.lookName(scene) : "";
             status = LedScenes.name(scene) + (lk.isEmpty() ? "" : " → " + T.t("scene") + " " + T.t(lk)) + "  ·  " + status;
         }
         if (movie && LedStrip.connected() && !moodLabel().isEmpty()) status += "  ·  " + T.t("Mood") + ": " + moodLabel();
@@ -466,14 +494,16 @@ final class LedSync {
 
     /** The AI scene engine runs only while movie effects are on (Cinematic) and the switch is on. */
     static boolean aiWanted() {
-        return running && LedAi.enabled() && scenesOn() && movieOn();
+        return running && LedAi.enabled() && (scenesOn() || aiOnly()) && movieOn();
     }
 
     /** For the screen: what the AI engine sees and how fast it is. */
     static String aiStatus() {
         if (!LedAi.enabled()) return T.t("Off — the colour rules guess the scenes");
         if (LedAi.broken()) return T.t("Couldn't start on this device — the colour rules are used");
-        if (!scenesOn() || !cinematic()) return T.t("Waiting — needs Movie effects (Cinematic) on");
+        if (!aiOnly() && (!scenesOn() || !cinematic())) return T.t("Waiting — needs Movie effects (Cinematic) on");
+        if (aiMode() == AI_CAM && !LedCamera.active() && !LedCapture.active() && !playerShown)
+            return T.t("AI with Cam: waiting for the camera (switch Camera on)");
         if (!running || OFF.equals(mode())) return T.t("Waiting — switch the lights on");
         long now = System.currentTimeMillis();
         if (!LedAi.fresh(now)) return T.t("Ready — start a movie (or Screen follow)");
@@ -491,6 +521,12 @@ final class LedSync {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /** AI with Cam: a big camera frame — used when neither ZH Play's player nor screen follow has a picture. */
+    static void aiCamera(int[] px, int w, int h, long now) {
+        if (playerUsable || (LedCapture.active() && now - lastScreenGood < 2000) || !hasPicture(px)) return;
+        LedAi.look(px, w, h);
     }
 
     /** A big screen-follow frame for the AI engine (only when ZH Play's own player isn't the picture source). */
@@ -530,7 +566,7 @@ final class LedSync {
         }
         if (motionOn()) LedMotion.picture(cp, cw, ch, now);
         if (!colour) return;
-        if (scenesOn() || moodOn()) LedScenes.frame(cp, cw, ch, now);
+        if (scenesOn() || moodOn() || aiOnly()) LedScenes.frame(cp, cw, ch, now);
         float[] res = frameColor(cp, cw, ch);
         if (res[3] >= 0) movieRgb = new int[]{(int) res[0], (int) res[1], (int) res[2]};
         movieLevel = res[4];
@@ -839,6 +875,7 @@ final class LedSync {
             o.put("smooth", smoothness());
             o.put("scene", sceneId());
             o.put("ai", LedAi.enabled());
+            o.put("aiMode", aiMode());
             o.put("aiSees", aiStatus());
             o.put("sceneSpeed", sceneSpeed());
             o.put("mood", moodPick());

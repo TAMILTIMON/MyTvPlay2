@@ -299,7 +299,7 @@ final class LedCamera {
         long bestA = Long.MAX_VALUE;
         for (Size s : all) {
             long a = (long) s.getWidth() * s.getHeight();
-            if (s.getWidth() >= 160 && a < bestA) {
+            if (s.getWidth() >= (LedAi.enabled() && LedSync.aiMode() == LedSync.AI_CAM ? 320 : 160) && a < bestA) {   // AI with Cam: a sharper picture
                 bestA = a;
                 best = s;
             }
@@ -326,6 +326,12 @@ final class LedCamera {
             lastW = W;
             lastH = H;
             LedSync.cameraFrame(out, W, H, now);
+            if (LedSync.aiCamWanted() && LedAi.due(now)) {           // 🧠 AI with Cam: a bigger copy for the AI engine
+                int[] big = toArgb(p[0].getBuffer(), p[0].getRowStride(), p[0].getPixelStride(),
+                        p[1].getBuffer(), p[1].getRowStride(), p[1].getPixelStride(),
+                        p[2].getBuffer(), p[2].getRowStride(), p[2].getPixelStride(), iw, ih, LedSync.AI_W, LedSync.AI_H, cropPercent());
+                LedSync.aiCamera(big, LedSync.AI_W, LedSync.AI_H, now);
+            }
         } catch (Throwable ignored) {
         } finally {
             if (img != null) img.close();

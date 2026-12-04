@@ -411,6 +411,49 @@ final class LedScenes {
         return out(r, g, b, level, 0, NONE);
     }
 
+    // ------------------------------------------------------------------ 🧠 AI only
+
+    /**
+     * AI only: no rules, no flashes — the light follows the picture, and when the AI engine recognises a scene
+     * the matching scene light plays. Same output as apply().
+     */
+    static synchronized float[] applyAi(long now, int r, int g, int b, float level, boolean picture) {
+        int ai = LedAi.scene(now);
+        if (!picture || ai == NONE || now - lastFrameAt > 1500) {
+            lookWhich = NONE;
+            return out(r, g, b, level, 0, NONE);
+        }
+        switch (ai) {
+            case FIRE:
+                return look(sceneFire, null, now, r, g, b, level, FIRE, 0, 0, 0, 0);
+            case FIGHT:
+                return look(sceneFight, null, now, r, g, b, level, FIGHT, 0, 0, 0, 0);
+            case UNDERWATER:
+                return look(sceneOcean, null, now, r, g, b, level, UNDERWATER, 0, 0, 0, 0);
+            case SNOW:
+                return look(sceneSnow, null, now, r, g, b, level, SNOW, 0, 0, 0, 0);
+            case SPACE:
+                return look(sceneStars, null, now, r, g, b, level, SPACE, 0, 0, 0, 0);
+            case NIGHT:
+                return look(sceneMoon, null, now, r, g, b, level * 0.6f, NIGHT, 0, 0, 0, 0);
+            case RAIN:
+                return loudSince != 0 && now - loudSince > 4000 ? look(sceneStorm, null, now, r, g, b, level, RAIN, 0, 0, 0, 0)
+                        : look(-1, LedSceneModes.GENTLE_RAIN, now, r, g, b, level, RAIN, 0, 0, 0, 0);
+            case SUNSET:
+                return look(sceneSunset, null, now, r, g, b, level, SUNSET, 0, 0, 0, 0);
+            case NEON:
+                return look(sceneNeon, null, now, r, g, b, level, NEON, 0, 0, 0, 0);
+            case FOREST:
+                return look(sceneForest, null, now, r, g, b, level, FOREST, 0, 0, 0, 0);
+            case STADIUM:
+                return look(sceneStadium, null, now, r, g, b, level, STADIUM, 0, 0, 0, 0);
+            case FIREWORKS:
+                return look(sceneFireworks, null, now, r, g, b, level, FIREWORKS, 0, 0, 0, 0);
+            default:
+                return out(r, g, b, level, 0, NONE);
+        }
+    }
+
     // ------------------------------------------------------------------ the 64 scenes, played inside movies
 
     private static final int sceneOcean = LedSceneModes.find("Ocean"), sceneSnow = LedSceneModes.find("Snowfall"),

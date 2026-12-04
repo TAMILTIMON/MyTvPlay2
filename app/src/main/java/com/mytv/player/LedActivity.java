@@ -331,24 +331,24 @@ public class LedActivity extends Activity {
 
         // ── 🧠 AI scene engine: its own switch, right at the top
         LinearLayout aic = card();
-        LinearLayout air = new LinearLayout(this);
-        air.setGravity(Gravity.CENTER_VERTICAL);
-        aiBox = new LinearLayout(this);
-        air.addView(aiBox, new LinearLayout.LayoutParams(dp(112), dp(114)));
-        LinearLayout aiTexts = new LinearLayout(this);
-        aiTexts.setOrientation(LinearLayout.VERTICAL);
-        aiTexts.setPadding(dp(14), 0, 0, 0);
+        LinearLayout aih = new LinearLayout(this);
+        aih.setGravity(Gravity.CENTER_VERTICAL);
+        aih.addView(badge("sparkles", 0xFF8B5CF6, 26));
         TextView ait = text(16, Ui.TEXT, true);
         ait.setText(T.t("AI scene engine"));
-        aiTexts.addView(ait);
+        ait.setPadding(dp(10), 0, 0, 0);
+        aih.addView(ait);
+        aic.addView(aih);
         TextView aid = text(12, Ui.DIM, false);
         aid.setText(T.t("Recognises the movie's scene — rain, sea, snow, forest, fire, fireworks, sports, party, fight, space — and plays the matching scene light. Runs on this TV, no internet."));
-        aid.setPadding(0, dp(3), 0, dp(6));
-        aiTexts.addView(aid);
+        aid.setPadding(0, dp(6), 0, 0);
+        aic.addView(aid);
+        aiBox = new LinearLayout(this);
+        aiBox.setOrientation(LinearLayout.VERTICAL);
+        aic.addView(aiBox);
         aiLine = text(13, Ui.TEXT, false);
-        aiTexts.addView(aiLine);
-        air.addView(aiTexts, new LinearLayout.LayoutParams(0, -2, 1));
-        aic.addView(air);
+        aiLine.setPadding(dp(2), dp(10), 0, 0);
+        aic.addView(aiLine);
         addCard(body, aic);
 
         // ── device card: name · power, live TV picture, connected
@@ -824,22 +824,71 @@ public class LedActivity extends Activity {
 
     private void drawAi() {
         if (aiBox == null) return;
-        boolean had = aiBox.findFocus() != null;
+        View f = aiBox.findFocus();
+        Object focusTag = f != null ? f.getTag() : null;
         aiBox.removeAllViews();
         final boolean on = C.aiOn();
-        LinearLayout t = tile("sparkles", T.t("AI engine"), null, on, false, v -> {
+        final int mode = C.aiMode();
+        List<View> l = new ArrayList<>();
+        LinearLayout pw = tile("power", T.t("AI engine"), null, on, false, v -> {
             boolean turnOn = !C.aiOn();
             C.set("led_ai", turnOn);
-            if (turnOn && !C.scenesOn()) {                         // it plays through Movie effects
-                cinema();
-                C.set("led_scenes", true);
-            }
+            if (turnOn) aiModeChosen(C.aiMode());
             redraw();
         });
-        aiBox.addView(t, new LinearLayout.LayoutParams(-1, -1));
-        if (had) t.requestFocus();
+        pw.setTag("ai_power");
+        l.add(pw);
+        Object[][] modes = {{LedSync.AI_MIX, "sparkles", "AI mode", "AI + effects"},
+                {LedSync.AI_CAM, "camera", "AI with Cam", "Camera helps"},
+                {LedSync.AI_ONLY, "scan-line", "AI only", "Nothing else"}};
+        for (final Object[] m : modes) {
+            final int id = (Integer) m[0];
+            boolean sel = on && mode == id;
+            LinearLayout t = tile((String) m[1], T.t((String) m[2]), sel ? T.t("Active") : T.t((String) m[3]), sel, true, v -> {
+                C.set("led_ai_mode", id);
+                if (!C.aiOn()) C.set("led_ai", true);
+                aiModeChosen(id);
+                redraw();
+            });
+            t.setTag("ai_mode" + id);
+            l.add(t);
+        }
+        aiBox.addView(grid(l, 0));
+        if (focusTag != null) {
+            View again = aiBox.findViewWithTag(focusTag);
+            if (again != null) again.requestFocus();
+        }
         aiLine.setText(C.aiStatus());
         aiLine.setTextColor(on ? Ui.TEXT : Ui.DIM);
+    }
+
+    /** What each AI choice needs switched on. */
+    private void aiModeChosen(int id) {
+        if (id == LedSync.AI_ONLY) {
+            UiKit.makeToast(this, T.t("AI only: movie effects, mood and moving light are off — the AI alone picks the scene lights. Screen follow and the camera still work."),
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!C.scenesOn()) {                                         // AI mode plays through Movie effects
+            cinema();
+            C.set("led_scenes", true);
+        }
+        if (id == LedSync.AI_CAM && !C.cameraWanted()) {             // AI with Cam: the camera must be on
+            if (C.remote()) C.camera(true);
+            else {
+                camPanel.setVisibility(View.VISIBLE);
+                drawCamera();
+                UiKit.makeToast(this, T.t("AI with Cam: switch the camera on below (Use the camera)"), Toast.LENGTH_LONG).show();
+                camPanel.post(() -> scroll.smoothScrollTo(0, Math.max(0, ((View) camPanel.getParent()).getTop() + camPanel.getTop())));
+            }
+        }
+    }
+
+    /** AI only switches the other effects off: say so instead of changing them. */
+    private boolean blockedByAi() {
+        if (!C.aiOnly()) return false;
+        UiKit.makeToast(this, T.t("AI only is on — choose \"AI mode\" at the top to use this"), Toast.LENGTH_LONG).show();
+        return true;
     }
 
     // ================================================================== switches (tiles)
@@ -855,10 +904,14 @@ public class LedActivity extends Activity {
                 scr, false, v -> toggleScreen());
         a.setTag("sw_screen");
         l.add(a);
-        LinearLayout b = tile("move", T.t("Moving light"), null, C.motionOn(), false, v -> toggleMotion());
+        final boolean ao = C.aiOnly();
+        LinearLayout b = tile("move", T.t("Moving light"), ao ? T.t("Off · AI only") : null, C.motionOn(), false, v -> {
+            if (!blockedByAi()) toggleMotion();
+        });
         b.setTag("sw_motion");
         l.add(b);
-        LinearLayout c = tile("sparkles", T.t("Movie effects"), null, C.scenesOn(), false, v -> {
+        LinearLayout c = tile("sparkles", T.t("Movie effects"), ao ? T.t("Off · AI only") : null, C.scenesOn(), false, v -> {
+            if (blockedByAi()) return;
             boolean turnOn = !C.scenesOn();
             if (turnOn) cinema();
             C.set("led_scenes", turnOn);
@@ -867,8 +920,9 @@ public class LedActivity extends Activity {
         c.setTag("sw_fx");
         l.add(c);
         int mp = C.moodPick();
-        LinearLayout d = tile("smile", T.t("Movie mood"), mp == LedSync.MOOD_OFF ? T.t("Off")
-                : mp == LedMood.AUTO ? T.t("Auto") : LedMood.name(mp), mp != LedSync.MOOD_OFF, false, v -> {
+        LinearLayout d = tile("smile", T.t("Movie mood"), ao ? T.t("Off · AI only") : mp == LedSync.MOOD_OFF ? T.t("Off")
+                : mp == LedMood.AUTO ? T.t("Auto") : LedMood.name(mp), mp != LedSync.MOOD_OFF && !ao, false, v -> {
+            if (blockedByAi()) return;
             if (C.moodPick() == LedSync.MOOD_OFF) {
                 cinema();
                 C.moodPick(LedMood.AUTO);
@@ -877,7 +931,9 @@ public class LedActivity extends Activity {
         });
         d.setTag("sw_mood");
         l.add(d);
-        LinearLayout e = tile("clapperboard", T.t("Cinematic"), C.cinematic() ? T.t("On") : T.t("Pure colours"), C.cinematic(), false, v -> {
+        LinearLayout e = tile("clapperboard", T.t("Cinematic"), ao ? T.t("Off · AI only") : C.cinematic() ? T.t("On") : T.t("Pure colours"),
+                C.cinematic() && !ao, false, v -> {
+            if (blockedByAi()) return;
             C.set("led_style", C.cinematic() ? "pure" : "cinema");
             redraw();
         });
@@ -1240,6 +1296,12 @@ public class LedActivity extends Activity {
         for (String[] x : SCENES) if (C.sceneOn(x[0], "1".equals(x[4]))) count++;
         scenesVal.setText(C.scenesOn() ? T.t("On") + " · " + count : T.t("Off"));
         scenesPanel.removeAllViews();
+        if (C.aiOnly()) {
+            TextView ao = text(13, 0xFFF59E0B, false);
+            ao.setText(T.t("Off — AI only is on (top of the screen). Choose \"AI mode\" there to use movie effects together with the AI."));
+            scenesPanel.addView(ao);
+            return;
+        }
         TextView n = text(13, Ui.DIM, false);
         n.setText(T.t("ZH Play watches the picture and hears the sound, and plays a light effect that fits the scene. Fire, police lights, lightning and heartbeat need a video (ZH Play's player, or Screen follow). Explosion sounds and strobe need the TV's sound."));
         n.setPadding(dp(2), dp(4), 0, dp(4));
@@ -1301,6 +1363,12 @@ public class LedActivity extends Activity {
                 ? T.t("Auto") + (C.moodLabel().isEmpty() ? "" : " · " + C.moodLabel()) : LedMood.name(pick));
         moodPanel.removeAllViews();
         moodNow = null;
+        if (C.aiOnly()) {
+            TextView ao = text(13, 0xFFF59E0B, false);
+            ao.setText(T.t("Off — AI only is on (top of the screen)."));
+            moodPanel.addView(ao);
+            return;
+        }
         TextView n = text(13, Ui.DIM, false);
         n.setText(T.t("Choose the movie's mood before you watch — e.g. Thriller for a mystery thriller — and the lights keep that mood for the whole movie, on top of the picture's colours and the movie effects. Auto lets ZH Play feel it from the scenes."));
         n.setPadding(dp(2), dp(4), 0, dp(6));

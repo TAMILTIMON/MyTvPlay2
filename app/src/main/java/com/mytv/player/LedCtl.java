@@ -41,6 +41,13 @@ abstract class LedCtl {
 
     abstract String aiStatus();
 
+    /** 0 AI mode · 1 AI with Cam · 2 AI only (LedSync.AI_…). */
+    abstract int aiMode();
+
+    boolean aiOnly() {
+        return aiOn() && aiMode() == LedSync.AI_ONLY;
+    }
+
     abstract boolean motionOn();
 
     abstract int moodPick();
@@ -184,6 +191,10 @@ abstract class LedCtl {
 
         String aiStatus() {
             return LedSync.aiStatus();
+        }
+
+        int aiMode() {
+            return LedSync.aiMode();
         }
 
         boolean motionOn() {
@@ -526,6 +537,10 @@ abstract class LedCtl {
             return L.optString("aiSees", "");
         }
 
+        int aiMode() {
+            return L.optInt("aiMode", 0);
+        }
+
         boolean motionOn() {
             return L.optBoolean("motion");
         }
@@ -710,6 +725,7 @@ abstract class LedCtl {
             JSON_KEYS.put("led_bright", "bright");
             JSON_KEYS.put("led_scene_id", "scene");
             JSON_KEYS.put("led_ai", "ai");
+            JSON_KEYS.put("led_ai_mode", "aiMode");
             JSON_KEYS.put("led_scene_speed", "sceneSpeed");
             JSON_KEYS.put("led_smooth", "smooth");
             JSON_KEYS.put("led_scenes", "scenes");
