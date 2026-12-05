@@ -41,6 +41,9 @@ final class BrowserCast {
         String withHeaders(String url, String referer);
 
         boolean isTv();
+
+        /** The tab's title, e.g. "Ben 10: Alien Force S1 E1" (main thread). */
+        String pageTitle();
     }
 
     static boolean enabled() {
@@ -186,56 +189,86 @@ final class BrowserCast {
     @JavascriptInterface
     public void load(final String url, final String title, final String type, final double start, final String frameUrl) {
         if (!allowed) return;
+        main.post(() -> send(url, title, start, frameUrl, false));
+    }
+
+    /**
+     * The site connected but didn't send a video within a few seconds (some players wait for things
+     * a WebView never gives them): send the stream the page is playing. Skipped when the site
+     * already sent one.
+     */
+    @JavascriptInterface
+    public void loadAuto(final String url, final String title, final double start, final String frameUrl) {
+        if (!allowed) return;
         main.post(() -> {
-            try {
-                String tvIp = ip.isEmpty() ? Store.getStr("last_tv", "") : ip;
-                if (tvIp.isEmpty()) return;
-                ip = tvIp;
-                String u = url == null ? "" : url.trim();
-                if (!u.startsWith("http")) u = host.bestStream();
-                if (u == null || u.isEmpty()) {
-                    UiKit.makeToast(act, T.t("Start the video on the page first, then press Cast again"), Toast.LENGTH_LONG).show();
-                    return;
-                }
-                final String t = title == null || title.trim().isEmpty() ? Formats.titleFromUrl(u) : title.trim();
-                final String send = host.withHeaders(u, frameUrl);
-                final long startMs = start > 3 ? (long) (start * 1000) : 0;
-                UiKit.makeToast(act, "📺 " + T.t("Casting to") + " " + tvName() + "…", Toast.LENGTH_SHORT).show();
-                final String fip = tvIp;
-                new Thread(() -> {
-                    String msg = null;
-                    try {
-                        HashMap<String, String> p = new HashMap<>();
-                        p.put("url", send);
-                        p.put("title", t);
-                        p.put("mode", "now");
-                        JSONObject r = TvClient.post(fip, "/play", p);
-                        if (!r.optBoolean("ok", true)) msg = r.optString("msg", T.t("Failed"));
-                        if (startMs > 0) {                 // continue where the page was
-                            for (int i = 0; i < 20; i++) {
-                                Thread.sleep(700);
-                                JSONObject s = TvClient.post(fip, "/state", new HashMap<String, String>());
-                                if (s.optBoolean("player") && s.optLong("len") > 0) {
-                                    cmdNow(fip, "seek", String.valueOf(startMs));
-                                    break;
-                                }
+            if (System.currentTimeMillis() - lastSendAt < 20000) return;
+            send(url, title, start, frameUrl, true);
+        });
+    }
+
+    private volatile long lastSendAt = 0;
+    private String lastSendUrl = "";
+
+    /** Main thread. */
+    private void send(String url, String title, double start, String frameUrl, boolean auto) {
+        try {
+            String tvIp = ip.isEmpty() ? Store.getStr("last_tv", "") : ip;
+            if (tvIp.isEmpty()) return;
+            ip = tvIp;
+            String u = url == null ? "" : url.trim();
+            if (!u.startsWith("http")) u = host.bestStream();
+            if (u == null || u.isEmpty()) {
+                UiKit.makeToast(act, T.t("Start the video on the page first, then press Cast again"), Toast.LENGTH_LONG).show();
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (u.equals(lastSendUrl) && now - lastSendAt < 15000) return;   // the same video twice (site + fallback)
+            lastSendUrl = u;
+            lastSendAt = now;
+            String pt = host.pageTitle();
+            String tt = title == null ? "" : title.trim();
+            if (auto || tt.isEmpty()) tt = pt == null ? "" : pt.trim();
+            final String t = tt.isEmpty() ? Formats.titleFromUrl(u) : tt;
+            final String sendUrl = host.withHeaders(u, frameUrl);
+            final long startMs = start > 3 ? (long) (start * 1000) : 0;
+            UiKit.makeToast(act, "📺 " + T.t("Casting to") + " " + tvName() + "…", Toast.LENGTH_SHORT).show();
+            final String fip = tvIp;
+            new Thread(() -> {
+                String msg;
+                try {
+                    HashMap<String, String> p = new HashMap<>();
+                    p.put("url", sendUrl);
+                    p.put("title", t);
+                    p.put("mode", "now");
+                    JSONObject r = TvClient.post(fip, "/play", p);
+                    msg = r.optBoolean("ok", true) ? "▶ " + T.t("Playing on TV") + ": " + t : r.optString("msg", T.t("Failed"));
+                    final String m1 = msg;
+                    main.post(() -> UiKit.makeToast(act, m1, Toast.LENGTH_SHORT).show());
+                    msg = null;
+                    if (startMs > 0) {                 // continue where the page was
+                        for (int i = 0; i < 25; i++) {
+                            Thread.sleep(700);
+                            JSONObject st = TvClient.post(fip, "/state", new HashMap<String, String>());
+                            if (st.optBoolean("player") && st.optLong("len") > 0) {
+                                cmdNow(fip, "seek", String.valueOf(startMs));
+                                break;
                             }
                         }
-                    } catch (TvClient.AuthNeeded e) {
-                        msg = T.t("Open the remote and enter the TV PIN first");
-                    } catch (Exception e) {
-                        msg = T.t("Cannot reach the TV");
                     }
-                    if (msg != null) {
-                        final String m = msg;
-                        main.post(() -> UiKit.makeToast(act, m, Toast.LENGTH_LONG).show());
-                    }
-                }).start();
-                startPolling();
-            } catch (Throwable e) {
-                CrashLog.record("Browser cast", String.valueOf(e));
-            }
-        });
+                } catch (TvClient.AuthNeeded e) {
+                    msg = T.t("Open the remote and enter the TV PIN first");
+                } catch (Exception e) {
+                    msg = T.t("Cannot reach the TV");
+                }
+                if (msg != null) {
+                    final String m = msg;
+                    main.post(() -> UiKit.makeToast(act, m, Toast.LENGTH_LONG).show());
+                }
+            }).start();
+            startPolling();
+        } catch (Throwable e) {
+            CrashLog.record("Browser cast", String.valueOf(e));
+        }
     }
 
     /** toggle / play / pause / seek (ms) / vol (0–200) / mute / stop */
@@ -272,6 +305,8 @@ final class BrowserCast {
         if (stopTv) cmd("stop", "");
         allowed = false;
         lastAsk = 0;
+        lastSendAt = 0;
+        lastSendUrl = "";
     }
 
     private synchronized void startPolling() {
@@ -318,12 +353,18 @@ final class BrowserCast {
             + "var t=setInterval(function(){var r='';try{r=B.picked(id)}catch(e){}if(r){clearInterval(t);cb(r.indexOf('ok:')===0?r.substring(3):null)}"
             + "else if(++n>900){clearInterval(t);cb(null)}},200)}\n"
             // ---------------- shared session / TV state
-            + "var S={on:false,name:'',media:null,fns:[],sess:null};\n"
+            + "var S={on:false,name:'',media:null,fns:[],sess:null,loaded:false};\n"
             + "var st={player:false,pos:0,len:0,playing:false,vol:100,muted:false,title:''};\n"
             + "function poll(){if(!S.on)return;try{var j=JSON.parse(B.state()||'{}');if(j.ok){st=j;S.fns.forEach(function(f){try{f(st)}catch(e){}})}}catch(e){}setTimeout(poll,1000)}\n"
-            + "function start(name){S.on=true;S.name=name;setTimeout(poll,800)}\n"
+            + "function start(name){S.on=true;S.name=name;S.loaded=false;setTimeout(poll,800);"
+            + "setTimeout(function(){if(S.on&&!S.loaded)auto()},3500);setTimeout(function(){if(S.on&&!S.loaded)auto()},9000)}\n"
+            + "function vid(){var b=null;try{document.querySelectorAll('video').forEach(function(v){if(!b||(v.currentTime>0&&!b.currentTime)||v.offsetWidth*v.offsetHeight>b.offsetWidth*b.offsetHeight)b=v})}catch(e){}return b}\n"
+            + "function auto(){var v=vid(),u=v?(v.currentSrc||v.src||''):'';if(u.indexOf('http')!==0)u='';S.loaded=true;"
+            + "try{B.loadAuto(u,'',+(v&&v.currentTime)||0,location.href)}catch(e){}try{if(v&&!v.paused)v.pause()}catch(e){}"
+            + "var se=S.sess;if(se&&!se.media.length){var mi=new M.MediaInfo(u||location.href,'');mi.metadata=new M.GenericMediaMetadata();mi.metadata.title=document.title;"
+            + "var m=new Media(se,mi);se.media=[m];se._m.forEach(function(f){try{f(m)}catch(e){}});if(ctx._cs)ctx._cs._fire('mediasession',{type:'mediasession',mediaSession:m})}}\n"
             + "function stop(tv){if(!S.on)return;S.on=false;try{B.end(!!tv)}catch(e){}S.fns.forEach(function(f){try{f(null)}catch(e){}})}\n"
-            + "function send(url,title,type,t){try{B.load(abs(url)||'',title||document.title||'',type||'',+t||0,location.href)}catch(e){}"
+            + "function send(url,title,type,t){S.loaded=true;try{B.load(abs(url)||'',title||'',type||'',+t||0,location.href)}catch(e){}"
             + "try{document.querySelectorAll('video,audio').forEach(function(m){if(!m.paused)m.pause()})}catch(e){}}\n"
             // ---------------- chrome.cast (v2 sender API)
             + "W.chrome=W.chrome||{};var C=W.chrome.cast&&W.chrome.cast.__zh?W.chrome.cast:{__zh:1};W.chrome.cast=C;\n"
@@ -446,7 +487,8 @@ final class BrowserCast {
             + "p.mediaInfo=null;p.playerState=null;p.savedPlayerState=null;p.controller=null;p.liveSeekableRange=null;p.queueData=null;p.videoInfo=null;"
             + "p.breakStatus=null;rps.push(p)};\n"
             + "var rps=[],rcs=[];var rp={_sync:function(){rcs.forEach(function(c){c._sync()})}};\n"
-            + "F.RemotePlayerController=function(p){Ev.call(this);this.p=p;p.controller=this;rcs.push(this);this._sync()};F.RemotePlayerController.prototype=Object.create(Ev.prototype);\n"
+            + "F.RemotePlayerController=function(p){Ev.call(this);this.p=p;p.controller=this;rcs.push(this);var self=this;"
+            + "setTimeout(function(){self._sync()},0);setTimeout(function(){self._sync()},600)};F.RemotePlayerController.prototype=Object.create(Ev.prototype);\n"
             + "var RC=F.RemotePlayerController.prototype;\n"
             + "RC._ch=function(k,v){var p=this.p;if(p[k]===v)return;p[k]=v;var e={type:k+'Changed',field:k,value:v};this._fire(k+'Changed',e);this._fire('anyChanged',e)};\n"
             + "RC._sync=function(){var cs=ctx._cs,m=cs&&cs._s.media[0];this._ch('isConnected',!!cs);this._ch('displayName',cs?cs._s.receiver.friendlyName:'');"

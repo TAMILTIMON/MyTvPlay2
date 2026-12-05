@@ -3461,6 +3461,11 @@ public class BrowserActivity extends AppCompatActivity {
             public boolean isTv() {
                 return tv;
             }
+
+            @Override
+            public String pageTitle() {
+                return web == null || web.getTitle() == null ? "" : web.getTitle();
+            }
         });
         return cast;
     }
