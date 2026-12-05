@@ -2010,7 +2010,16 @@ public class NativeRemoteActivity extends AppCompatActivity {
         }
         {                                                           // ✨ Movie enhancer + 📺 TV profile (fits the app to the TV)
             LinearLayout en = card(p, "✨ " + T.t("Movie enhancer & TV profile"));
-            full(en, btn(T.t("Movie enhancer: on / off"), true, v -> {
+            full(en, btn("🎨 " + T.t("Picture mode") + "…", true, v -> {     // Standard · Vivid · Enhanced · Cinema · Auto
+                JSONObject x = S.optJSONObject("enh");
+                String[] n = new String[VideoEnhance.MODES.length];
+                for (int i = 0; i < n.length; i++) n[i] = T.t(VideoEnhance.MODES[i]);
+                new UiDialog(this).setTitle(T.t("Picture mode")).setSingleChoiceItems(n, x == null ? 0 : Math.max(0, x.optInt("mode")), (d, w) -> {
+                    d.dismiss();
+                    cmd("enh_mode", String.valueOf(w));
+                }).show();
+            }));
+            full(en, btn(T.t("Movie enhancer: on / off"), false, v -> {
                 JSONObject x = S.optJSONObject("enh");
                 cmd("enh_on", x != null && x.optBoolean("on") ? "0" : "1");
             }));

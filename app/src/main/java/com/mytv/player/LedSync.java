@@ -253,6 +253,11 @@ final class LedSync {
     private static Handler h;
     private static Handler mainH;
     private static volatile boolean running;
+
+    /** The LED strip is working (then it feels the movie's mood; else the player's picture mode does). */
+    static boolean isRunning() {
+        return running;
+    }
     private static volatile String status = "";
 
     static String status() {

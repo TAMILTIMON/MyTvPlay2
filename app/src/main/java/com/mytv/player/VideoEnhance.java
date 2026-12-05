@@ -47,7 +47,32 @@ final class VideoEnhance {
     }
 
     static final String[] STYLES = {"Auto (by genre)", "Original", "Vivid", "Cinema (warm)", "Action (punchy)", "Thriller (deep, cool)",
-            "Animation (rich colours)", "Romance (soft, warm)", "Sci-fi (cool, crisp)", "Horror (dark)", "Natural (drama)"};
+            "Animation (rich colours)", "Romance (soft, warm)", "Sci-fi (cool, crisp)", "Horror (dark)", "Natural (drama)",
+            "Enhanced", "Auto (mood & emotions)"};
+    static final int ENHANCED = 11, MOOD = 12;
+
+    /** 🎨 Picture mode (quick choice in the player): Standard · Vivid · Enhanced · Cinema · Auto (mood & emotions). */
+    static final String[] MODES = {"Standard", "Vivid", "Enhanced", "Cinema", "Auto (mood & emotions)"};
+    private static final int[] MODE_STYLE = {-1, 2, ENHANCED, 3, MOOD};
+
+    static int mode() {
+        if (!on()) return 0;
+        for (int i = 1; i < MODE_STYLE.length; i++) if (MODE_STYLE[i] == style()) return i;
+        return -1;                                                   // another style (Movie enhancer → Picture style)
+    }
+
+    static void setMode(Context c, int m) {
+        if (m <= 0) remote(c, "enh_on", "0");
+        else {
+            Store.putInt("enh_style", MODE_STYLE[Math.min(MODE_STYLE.length - 1, m)]);
+            remote(c, "enh_on", "1");
+        }
+    }
+
+    static String modeLabel() {
+        int m = mode();
+        return m < 0 ? styleLabel() : m == 4 ? styleLabel() : T.t(MODES[m]);
+    }
     static final String[] SHARP = {"Off", "Low", "Medium", "High", "Auto"};
 
     /** {contrast, saturation, brightness offset (-255..255), warmth (+ warm / − cool)} for a style. */
@@ -71,6 +96,8 @@ final class VideoEnhance {
                 return new float[]{1.15f, 0.85f, -10, -4};
             case 10:
                 return new float[]{1.03f, 1.00f, 0, 2};
+            case ENHANCED:
+                return new float[]{1.10f, 1.18f, 2, 1};
             default:
                 return new float[]{1f, 1f, 0, 0};
         }
@@ -105,6 +132,7 @@ final class VideoEnhance {
     /** The style in use (for Auto: the genre's, two genres mixed). */
     static float[] styleParams() {
         int st = style();
+        if (st == MOOD) return moodNow.clone();                       // follows the scenes' mood, smoothly
         if (st != 0) return params(st);
         Set<Integer> g = LedGenre.genres();
         if (g.isEmpty()) return new float[]{1.03f, 1.05f, 0, 0};             // no genre known: a gentle touch
@@ -121,6 +149,7 @@ final class VideoEnhance {
 
     static String styleLabel() {
         int st = style();
+        if (st == MOOD) return T.t("Auto") + " · " + (LedMood.known() ? T.t("feels") + ": " + LedMood.name(LedMood.mood()) : T.t("watching the scenes…"));
         if (st != 0) return T.t(STYLES[Math.min(STYLES.length - 1, st)]);
         Set<Integer> g = LedGenre.genres();
         if (g.isEmpty()) return T.t("Auto") + " · " + T.t("gentle (genre not known)");
@@ -131,6 +160,27 @@ final class VideoEnhance {
     }
 
     // ------------------------------------------------------------------ smart scene adjust
+
+    // ------------------------------------------------------------------ 🎨 Auto (mood & emotions)
+
+    private static final float[] moodNow = {1f, 1f, 0, 0};              // smoothed colour for the mood
+    private static int[] prevGray;
+
+    /** The colour for the movie's mood right now: the felt mood (or the one chosen), mixed with the genre's style. */
+    private static float[] moodTarget() {
+        float[] a = LedMood.known() ? params(styleFor(LedMood.mood())) : new float[]{1.03f, 1.05f, 0, 0};
+        Set<Integer> g = LedGenre.genres();
+        if (g.isEmpty()) return a;
+        float[] b = new float[4];
+        int n = 0;
+        for (int x : g) {
+            float[] p = params(styleFor(x));
+            for (int i = 0; i < 4; i++) b[i] += p[i];
+            n++;
+        }
+        for (int i = 0; i < 4; i++) a[i] = a[i] * 0.6f + b[i] / n * 0.4f;   // the scenes count more than the genre
+        return a;
+    }
 
     private static float sLift, sScale = 1f, sSat = 1f;                 // smoothed, applied
     private static float tLift, tScale = 1f, tSat = 1f;                 // targets from the last frames
@@ -152,6 +202,18 @@ final class VideoEnhance {
         int n = px.length;
         lum /= n;
         sat /= n;
+        if (style() == MOOD && !LedSync.isRunning()) {                   // feel the mood here (the LED strip does it when on)
+            double warm = 0, motion = 0;
+            if (prevGray == null || prevGray.length != n) prevGray = new int[n];
+            for (int i = 0; i < n; i++) {
+                int p = px[i], r = (p >> 16) & 255, gg = (p >> 8) & 255, b = p & 255;
+                warm += (r - b) / 255.0;
+                int gy = (r * 3 + gg * 6 + b) / 10;
+                motion += Math.abs(gy - prevGray[i]);
+                prevGray[i] = gy;
+            }
+            LedMood.frame((float) lum, (float) sat, (float) (warm / n), (float) (motion / n), System.currentTimeMillis());
+        }
         float df = dark / (float) n, bf = bright / (float) n;
         tLift = 0;
         tScale = 1f;
@@ -165,11 +227,21 @@ final class VideoEnhance {
     /** Moves slowly towards the targets (about 2 s). Returns true when the picture should be updated. */
     static boolean step(float dtSec) {
         float k = Math.min(1f, dtSec / 2f);
+        boolean moodMoved = false;
+        if (on() && style() == MOOD) {                                  // the mood's colour changes over ~4 s
+            float[] t = moodTarget();
+            float km = Math.min(1f, dtSec / 4f);
+            for (int i = 0; i < 4; i++) {
+                float before = moodNow[i];
+                moodNow[i] += (t[i] - moodNow[i]) * km;
+                if (Math.abs(moodNow[i] - before) > (i < 2 ? 0.002f : 0.2f)) moodMoved = true;
+            }
+        }
         float l0 = sLift, s0 = sScale, c0 = sSat;
         sLift += (tLift - sLift) * k;
         sScale += (tScale - sScale) * k;
         sSat += (tSat - sSat) * k;
-        return Math.abs(sLift - l0) > 0.3f || Math.abs(sScale - s0) > 0.003f || Math.abs(sSat - c0) > 0.004f;
+        return moodMoved || Math.abs(sLift - l0) > 0.3f || Math.abs(sScale - s0) > 0.003f || Math.abs(sSat - c0) > 0.004f;
     }
 
     static void resetScene() {
@@ -307,7 +379,7 @@ final class VideoEnhance {
     static org.json.JSONObject json(Context c) {
         org.json.JSONObject o = new org.json.JSONObject();
         try {
-            o.put("on", on()).put("style", style()).put("styleLabel", styleLabel()).put("scene", Store.getBool("enh_scene", true))
+            o.put("on", on()).put("mode", mode()).put("modeLabel", modeLabel()).put("style", style()).put("styleLabel", styleLabel()).put("scene", Store.getBool("enh_scene", true))
                     .put("sharp", sharp()).put("denoise", denoise()).put("tv", DeviceProfile.json(c));
         } catch (Exception ignored) {
         }
@@ -331,6 +403,14 @@ final class VideoEnhance {
             case "enh_style":
                 Store.putInt("enh_style", Math.max(0, Math.min(STYLES.length - 1, n)));
                 msg = T.t("Picture style") + ": " + styleLabel();
+                break;
+            case "enh_mode":                                             // 🎨 picture mode (Standard … Auto)
+                if (n <= 0) Store.putBool("enh_on", false);
+                else {
+                    Store.putInt("enh_style", MODE_STYLE[Math.min(MODE_STYLE.length - 1, n)]);
+                    Store.putBool("enh_on", true);
+                }
+                msg = T.t("Picture mode") + ": " + modeLabel();
                 break;
             case "enh_scene":
                 Store.putBool("enh_scene", n == 1);

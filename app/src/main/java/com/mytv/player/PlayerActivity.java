@@ -955,7 +955,7 @@ public class PlayerActivity extends AppCompatActivity {
     /** Every tick: smart scene adjust (tiny picture → slow changes) and the stutter guard. */
     private void enhanceTick() {
         if (mp == null || !VideoEnhance.on() || !mp.isPlaying()) return;
-        if (VideoEnhance.sceneOn() && textureOut) {
+        if ((VideoEnhance.sceneOn() || VideoEnhance.style() == VideoEnhance.MOOD) && textureOut) {
             android.view.TextureView tv = findTexture(videoLayout);
             if (tv != null && tv.isAvailable()) {
                 try {
@@ -1022,6 +1022,23 @@ public class PlayerActivity extends AppCompatActivity {
                 enhBmp = null;
             }
         }
+    }
+
+    /** Menu → 🎨 Picture mode: a quick colour choice (Standard · Vivid · Enhanced · Cinema · Auto by mood & emotions). */
+    private void menuPictureMode() {
+        String[] n = new String[VideoEnhance.MODES.length + 1];
+        for (int i = 0; i < VideoEnhance.MODES.length; i++) n[i] = T.t(VideoEnhance.MODES[i]);
+        n[VideoEnhance.MODES.length] = T.t("More styles & settings…");
+        choose(T.t("Picture mode"), n, Math.max(0, VideoEnhance.mode()), new IntCb() {
+            public void on(int i) {
+                if (i == VideoEnhance.MODES.length) {
+                    menuEnhance();
+                    return;
+                }
+                VideoEnhance.setMode(PlayerActivity.this, i);
+                osd("🎨 " + T.t("Picture mode") + ": " + VideoEnhance.modeLabel());
+            }
+        });
     }
 
     /** Menu → Movie enhancer. */
@@ -3119,6 +3136,8 @@ public class PlayerActivity extends AppCompatActivity {
         acts.add(new Runnable() { public void run() { menuZoom(); } });
         labels.add(T.t("Equalizer: ") + eqLabel());
         acts.add(new Runnable() { public void run() { menuEq(); } });
+        labels.add("🎨 " + T.t("Picture mode") + ": " + VideoEnhance.modeLabel());
+        acts.add(new Runnable() { public void run() { menuPictureMode(); } });
         labels.add("✨ " + T.t("Movie enhancer") + ": " + (VideoEnhance.on() ? VideoEnhance.styleLabel() : T.t("Off")));
         acts.add(new Runnable() { public void run() { menuEnhance(); } });
         labels.add(T.t("Pro equalizer (like Music)") + ": " + (MusicFx.VIDEO.on() ? MusicFx.VIDEO.presetLabel() : T.t("Off")));

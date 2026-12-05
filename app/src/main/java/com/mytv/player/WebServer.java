@@ -716,7 +716,7 @@ public class WebServer extends NanoHTTPD {
                     String v = val(p, "v");
                     String b = val(p, "b");
                     if (c != null && c.startsWith("led")) return msg(LedSync.remote(ctx, c, v));   // 💡 LED strip from the phone
-                    if (c != null && (c.startsWith("enh_") || c.equals("tv_res") || c.equals("tv_ram")))
+                    if (c != null && (c.startsWith("enh_") || c.equals("tv_res") || c.equals("tv_ram")))   // (incl. enh_mode)
                         return msg(VideoEnhance.remote(ctx, c, v));            // ✨ movie enhancer + TV profile from the phone
                     if ("proeq".equals(c)) {                       // the music-style equalizer for the video player, on the TV
                         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> PowerEqActivity.openVideo(ctx));
