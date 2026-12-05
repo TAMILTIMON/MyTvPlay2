@@ -18,7 +18,8 @@ final class LedMood {
     private LedMood() {
     }
 
-    static final int CALM = 0, ACTION = 1, HORROR = 2, ROMANTIC = 3, HAPPY = 4, SAD = 5, MYSTERY = 6, SCIFI = 7;
+    static final int CALM = 0, ACTION = 1, HORROR = 2, ROMANTIC = 3, HAPPY = 4, SAD = 5, MYSTERY = 6, SCIFI = 7, ANIMATION = 8;
+    static final int NONE2 = -99;                                    // no second mood
     static final int AUTO = -1;
 
     private static volatile int picked = AUTO;
@@ -30,6 +31,17 @@ final class LedMood {
 
     static int picked() {
         return picked;
+    }
+
+    private static volatile int picked2 = NONE2;
+
+    /** A second mood for movies that are two things (Sci-fi + Thriller…): the glow mixes both. */
+    static void pick2(int m) {
+        picked2 = m;
+    }
+
+    static int picked2() {
+        return picked2;
     }
 
     private static float lum = -1, sat, warm, motion, cuts, loud, stings;
@@ -111,6 +123,8 @@ final class LedMood {
                 return T.t("Thriller / mystery");
             case SCIFI:
                 return T.t("Sci-fi");
+            case ANIMATION:
+                return T.t("Animation / fantasy");
             default:
                 return T.t("Calm");
         }
@@ -121,11 +135,27 @@ final class LedMood {
      */
     static synchronized float[] tint(float r, float g, float b, float level, float strength, long now) {
         if (!known() || strength <= 0) return new float[]{r, g, b, level};
+        float[] a = tintFor(mood(), r, g, b, level, strength, now);
+        int m2 = picked != AUTO ? picked2 : NONE2;
+        if (m2 == NONE2 || m2 == mood()) return a;
+        float[] c = tintFor(m2, r, g, b, level, strength, now);           // two moods: half of each
+        return new float[]{(a[0] + c[0]) / 2, (a[1] + c[1]) / 2, (a[2] + c[2]) / 2, (a[3] + c[3]) / 2};
+    }
+
+    private static float[] tintFor(int mood, float r, float g, float b, float level, float strength, long now) {
         float[] c;
         float lv = level;
         double slow = Math.sin(now * Math.PI / 2500.0);                  // 5 s wave
-        int mood = mood();
         switch (mood) {
+            case ANIMATION: {                                            // colourful: rich colours, slowly drifting hue
+                float[] bo = boost(r, g, b);
+                bo = boost(bo[0], bo[1], bo[2]);
+                float hue = (float) ((now / 40.0) % 360);
+                int h = android.graphics.Color.HSVToColor(new float[]{hue, 0.8f, 1f});
+                c = new float[]{bo[0] * 0.75f + ((h >> 16) & 255) * 0.25f, bo[1] * 0.75f + ((h >> 8) & 255) * 0.25f, bo[2] * 0.75f + (h & 255) * 0.25f};
+                lv = Math.min(1f, level * (1f + 0.1f * strength));
+                break;
+            }
             case SCIFI: {
                 float sh = (float) Math.max(0, Math.sin(now / 83.0) * Math.sin(now / 197.0 + 1));
                 c = new float[]{20 + 60 * sh, 200 + 40 * sh, 255};

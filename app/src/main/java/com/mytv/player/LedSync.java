@@ -176,6 +176,11 @@ final class LedSync {
         LedMood.pick(Math.max(LedMood.AUTO, p));
     }
 
+    /** A second mood / genre (Sci-fi + Thriller…), or LedMood.NONE2. */
+    static int moodPick2() {
+        return Store.getInt("led_mood_pick2", LedMood.NONE2);
+    }
+
     /** How strongly the mood tints the glow, 0..100. */
     static int moodStrength() {
         return Store.getInt("led_mood_str", 60);
@@ -264,6 +269,7 @@ final class LedSync {
         h = new Handler(thread.getLooper());
         if (soundOn()) LedSound.open();
         if (LedCamera.wanted()) LedCamera.start(c);              // optional camera looking at the TV
+        LedAi.init(c);                                           // measures the TV's memory, listens for "memory low"
         h.post(tick);
     }
 
@@ -304,6 +310,7 @@ final class LedSync {
             if (!running) return;
             try {
                 step();
+                if (!aiWanted()) LedAi.idle(System.currentTimeMillis());   // frees the AI model when it isn't used
             } catch (Throwable ignored) {
             }
             if (h != null) h.postDelayed(this, 66);
@@ -402,6 +409,7 @@ final class LedSync {
         int scene = LedScenes.NONE;
         boolean instant = false;
         LedMood.pick(Math.max(LedMood.AUTO, moodPick()));
+        LedMood.pick2(moodPick2());
         if (moodOn() && movie) {                                 // the movie's mood under everything
             float[] md = LedMood.tint(target[0], target[1], target[2], level, moodStrength() / 100f, now);
             target = new int[]{Math.round(md[0]), Math.round(md[1]), Math.round(md[2])};
@@ -468,17 +476,27 @@ final class LedSync {
             try {
                 View out = videoSurface(v);
                 boolean ai = aiWanted() && LedAi.due(System.currentTimeMillis());   // 🧠 a bigger copy for the AI engine now and then
+                // one small picture, reused for every copy (no new memory 8 times a second)
+                if (small == null || small.isRecycled()) small = Bitmap.createBitmap(48, 27, Bitmap.Config.ARGB_8888);
                 if (out instanceof TextureView) {
-                    Bitmap b = ((TextureView) out).getBitmap(48, 27);
-                    if (b != null) take(b);
-                    if (ai) LedAi.look(((TextureView) out).getBitmap(AI_W, AI_H));
-                } else if (out instanceof SurfaceView && Build.VERSION.SDK_INT >= 24) {
-                    final Bitmap b = Bitmap.createBitmap(48, 27, Bitmap.Config.ARGB_8888);
-                    android.view.PixelCopy.request((SurfaceView) out, b, res -> {
-                        if (res == android.view.PixelCopy.SUCCESS) take(b);
-                    }, h != null ? h : mainH);
+                    ((TextureView) out).getBitmap(small);
+                    take(small);
                     if (ai) {
-                        final Bitmap big = Bitmap.createBitmap(AI_W, AI_H, Bitmap.Config.ARGB_8888);
+                        Bitmap big = LedAi.buffer(AI_W, AI_H);
+                        ((TextureView) out).getBitmap(big);
+                        LedAi.look(big);
+                    }
+                } else if (out instanceof SurfaceView && Build.VERSION.SDK_INT >= 24) {
+                    if (!copying) {
+                        copying = true;
+                        final Bitmap b = small;
+                        android.view.PixelCopy.request((SurfaceView) out, b, res -> {
+                            copying = false;
+                            if (res == android.view.PixelCopy.SUCCESS) take(b);
+                        }, h != null ? h : mainH);
+                    }
+                    if (ai) {
+                        final Bitmap big = LedAi.buffer(AI_W, AI_H);
                         android.view.PixelCopy.request((SurfaceView) out, big, res -> {
                             if (res == android.view.PixelCopy.SUCCESS && hasPictureBig(big)) LedAi.look(big);
                         }, h != null ? h : mainH);
@@ -488,6 +506,10 @@ final class LedSync {
             }
         });
     }
+
+    private static Bitmap small;                                 // the reused 48×27 copy
+    private static volatile boolean copying;
+    private static int[] bigPx;
 
     /** The AI engine's picture size (the model works on ~224 px; 16:9 keeps the whole frame). */
     static final int AI_W = 224, AI_H = 126;
@@ -506,16 +528,19 @@ final class LedSync {
             return T.t("AI with Cam: waiting for the camera (switch Camera on)");
         if (!running || OFF.equals(mode())) return T.t("Waiting — switch the lights on");
         long now = System.currentTimeMillis();
+        if (LedAi.paused(now)) return T.t("Resting a minute — the TV is short of memory (the movie comes first)");
         if (!LedAi.fresh(now)) return T.t("Ready — start a movie (or Screen follow)");
         int sc = LedAi.scene(now);
         String what = sc != LedScenes.NONE ? LedScenes.name(sc) : LedAi.indoor(now) ? T.t("people / room — no scene light") : T.t("nothing special");
-        return T.t("Sees") + ": " + what + "  ·  " + LedAi.speedMs() + " ms"
-                + (LedAi.seen().isEmpty() ? "" : "\n" + LedAi.seen());
+        return T.t("Sees") + ": " + what + "  ·  " + T.t("every") + " " + String.format(java.util.Locale.US, "%.1f s", LedAi.interval() / 1000f)
+                + (LedAi.seen().isEmpty() ? "" : "\n" + LedAi.seen()) + "\n" + T.t("Genre") + ": " + LedGenre.label();
     }
 
     private static boolean hasPictureBig(Bitmap b) {
         try {
-            int[] px = new int[b.getWidth() * b.getHeight()];
+            int n = b.getWidth() * b.getHeight();
+            if (bigPx == null || bigPx.length != n) bigPx = new int[n];   // reused
+            int[] px = bigPx;
             b.getPixels(px, 0, b.getWidth(), 0, 0, b.getWidth(), b.getHeight());
             return hasPicture(px);
         } catch (Throwable t) {
@@ -857,6 +882,10 @@ final class LedSync {
     }
 
     static org.json.JSONObject stateJson(boolean pic) {
+        return stateJson(pic, false);
+    }
+
+    static org.json.JSONObject stateJson(boolean pic, boolean camView) {
         org.json.JSONObject o = new org.json.JSONObject();
         try {
             o.put("area", areaMode());
@@ -876,6 +905,15 @@ final class LedSync {
             o.put("scene", sceneId());
             o.put("ai", LedAi.enabled());
             o.put("aiMode", aiMode());
+            o.put("mood2", moodPick2());
+            o.put("genreNet", LedGenre.netOn());
+            o.put("genre", LedGenre.label());
+            o.put("camZoom", LedCamera.zoom());
+            o.put("camQuad", Store.getStr("led_cam_quad", ""));
+            if (camView) {                                       // the phone's corner editor is open
+                LedCamera.wantView();
+                o.put("campic", LedCamera.viewJpeg());
+            }
             o.put("aiSees", aiStatus());
             o.put("sceneSpeed", sceneSpeed());
             o.put("mood", moodPick());
@@ -987,11 +1025,13 @@ final class LedSync {
                 if (eq <= 0) return T.t("Unknown LED setting");
                 String k = v.substring(0, eq), val = v.substring(eq + 1);
                 if (!k.startsWith("led_") || k.equals("led_addr") || k.equals("led_name")) return T.t("Unknown LED setting");
-                if (k.equals("led_area") || k.equals("led_area_custom") || k.equals("led_style") || k.equals("led_order")) {     // text settings
+                if (k.equals("led_area") || k.equals("led_area_custom") || k.equals("led_style") || k.equals("led_order")
+                        || k.equals("led_cam_quad")) {     // text settings
                     Store.putStr(k, val);
                     return "";
                 }
                 boolean isBool = k.startsWith("led_sc_") || k.equals("led_scenes") || k.equals("led_motion") || k.equals("led_ai")
+                        || k.equals("led_genre_net")
                         || k.equals("led_screen") || k.equals("led_camera");
                 if (isBool) {
                     Store.putBool(k, "1".equals(val));
@@ -1002,6 +1042,7 @@ final class LedSync {
                     } catch (NumberFormatException e) {
                         Store.putStr(k, val);
                     }
+                    if (k.equals("led_cam_zoom")) main(() -> LedCamera.zoomChanged(app));   // a bigger camera picture if needed
                 }
                 return "";
             }

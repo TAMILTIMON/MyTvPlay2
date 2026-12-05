@@ -1790,6 +1790,12 @@ public class PlayerActivity extends AppCompatActivity {
         savePosition();
         index = i;
         Store.Item it = queue.get(i);
+        if (!channelMode()) {                               // 💡 LED strip AI: find this movie's genre (once, kept)
+            try {
+                LedGenre.movieStarted(it.t != null && !it.t.isEmpty() ? it.t : it.u, it.u);
+            } catch (Throwable ignored) {
+            }
+        }
         if (Formats.isTorrent(it.u)) {
             resolveTorrent(i);
             return;

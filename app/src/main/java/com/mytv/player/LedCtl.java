@@ -48,6 +48,23 @@ abstract class LedCtl {
         return aiOn() && aiMode() == LedSync.AI_ONLY;
     }
 
+    /** A second mood / genre (LedMood.NONE2 = none). */
+    abstract int moodPick2();
+
+    /** Find the genre from the movie's name (internet). */
+    abstract boolean genreNet();
+
+    /** The genre the AI expects ("Sci-fi + Thriller (found…)"). */
+    abstract String genreLabel();
+
+    /** Camera zoom 100…400 % and the TV's 4 corners ("" = not drawn). */
+    abstract int camZoom();
+
+    abstract String camQuad();
+
+    /** The whole (zoomed) camera picture for the corner editor, or null. Asks for it while called. */
+    abstract android.graphics.Bitmap camView();
+
     abstract boolean motionOn();
 
     abstract int moodPick();
@@ -195,6 +212,44 @@ abstract class LedCtl {
 
         int aiMode() {
             return LedSync.aiMode();
+        }
+
+        int moodPick2() {
+            return LedSync.moodPick2();
+        }
+
+        boolean genreNet() {
+            return LedGenre.netOn();
+        }
+
+        String genreLabel() {
+            return LedGenre.label();
+        }
+
+        int camZoom() {
+            return LedCamera.zoom();
+        }
+
+        String camQuad() {
+            return Store.getStr("led_cam_quad", "");
+        }
+
+        private android.graphics.Bitmap viewBmp;
+        private int viewSeqShown = -1;
+
+        android.graphics.Bitmap camView() {
+            LedCamera.wantView();
+            int[] v = LedCamera.view();
+            if (v == null) return null;
+            if (LedCamera.viewSeq() != viewSeqShown || viewBmp == null) {
+                try {
+                    if (viewBmp == null) viewBmp = android.graphics.Bitmap.createBitmap(LedCamera.VIEW_W, LedCamera.VIEW_H, android.graphics.Bitmap.Config.ARGB_8888);
+                    viewBmp.setPixels(v, 0, LedCamera.VIEW_W, 0, 0, LedCamera.VIEW_W, LedCamera.VIEW_H);
+                    viewSeqShown = LedCamera.viewSeq();
+                } catch (Throwable ignored) {
+                }
+            }
+            return viewBmp;
         }
 
         boolean motionOn() {
@@ -431,6 +486,7 @@ abstract class LedCtl {
                         try {
                             HashMap<String, String> q = new HashMap<>();
                             q.put("pic", "1");                  // + the little picture the lights see
+                            if (System.currentTimeMillis() - camViewAskAt < 3000) q.put("cam", "1");   // + the camera picture (corner editor)
                             l = TvClient.postDirect(ip, "/led", q);
                             if (!l.has("mode")) l = null;
                         } catch (TvClient.AuthNeeded e) {
@@ -539,6 +595,45 @@ abstract class LedCtl {
 
         int aiMode() {
             return L.optInt("aiMode", 0);
+        }
+
+        int moodPick2() {
+            return L.optInt("mood2", LedMood.NONE2);
+        }
+
+        boolean genreNet() {
+            return L.optBoolean("genreNet", true);
+        }
+
+        String genreLabel() {
+            return L.optString("genre", "");
+        }
+
+        int camZoom() {
+            return L.optInt("camZoom", 100);
+        }
+
+        String camQuad() {
+            return L.optString("camQuad", "");
+        }
+
+        volatile long camViewAskAt;
+        private String camKey = "";
+        private android.graphics.Bitmap camBmp;
+
+        android.graphics.Bitmap camView() {
+            camViewAskAt = System.currentTimeMillis();               // the next polls ask the TV for the camera picture
+            String b64 = L.optString("campic", "");
+            if (b64.isEmpty()) return camBmp;
+            if (!b64.equals(camKey)) {
+                try {
+                    byte[] d = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                    camBmp = android.graphics.BitmapFactory.decodeByteArray(d, 0, d.length);
+                    camKey = b64;
+                } catch (Throwable ignored) {
+                }
+            }
+            return camBmp;
         }
 
         boolean motionOn() {
@@ -726,6 +821,10 @@ abstract class LedCtl {
             JSON_KEYS.put("led_scene_id", "scene");
             JSON_KEYS.put("led_ai", "ai");
             JSON_KEYS.put("led_ai_mode", "aiMode");
+            JSON_KEYS.put("led_mood_pick2", "mood2");
+            JSON_KEYS.put("led_genre_net", "genreNet");
+            JSON_KEYS.put("led_cam_zoom", "camZoom");
+            JSON_KEYS.put("led_cam_quad", "camQuad");
             JSON_KEYS.put("led_scene_speed", "sceneSpeed");
             JSON_KEYS.put("led_smooth", "smooth");
             JSON_KEYS.put("led_scenes", "scenes");

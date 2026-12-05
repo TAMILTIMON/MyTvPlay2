@@ -697,7 +697,7 @@ public class WebServer extends NanoHTTPD {
                 }
 
                 case "/led":                                   // 💡 just the LED strip state (the phone's LED screen)
-                    return json(LedSync.stateJson("1".equals(val(p, "pic"))).toString());
+                    return json(LedSync.stateJson("1".equals(val(p, "pic")), "1".equals(val(p, "cam"))).toString());
 
                 case "/cmd": {
                     String c = val(p, "c");

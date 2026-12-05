@@ -35,6 +35,7 @@ final class LedCapture {
     static final int W = 64, H = 36;
     /** The copy is made at this size; the lights use a 64×36 version of it, the AI scene engine the whole of it. */
     static final int BW = 224, BH = 126;
+    private static int[] big;
 
     private static MediaProjection projection;
     private static VirtualDisplay display;
@@ -144,7 +145,7 @@ final class LedCapture {
                 }
             if (anyLight) LedSync.screenFrame(px, w, h, now);     // all black = protected video: keep the last colour
             if (anyLight && LedSync.aiWanted() && LedAi.due(now)) {   // 🧠 the whole copy for the AI scene engine
-                int[] big = new int[iw * ih];
+                if (big == null || big.length != iw * ih) big = new int[iw * ih];   // reused: no new memory each time
                 for (int y = 0; y < ih; y++)
                     for (int x = 0; x < iw; x++) {
                         int o = y * rs + x * ps;

@@ -16,7 +16,7 @@ final class LedScenes {
 
     static final int NONE = 0, LIGHTNING = 1, BOOM = 2, STROBE = 3, POLICE = 4, FIRE = 5, HEART = 6, BREATH = 7,
             HORROR = 8, GUNFIRE = 9, UNDERWATER = 10, SUNSET = 11, NIGHT = 12, SNOW = 13, SPACE = 14, RAIN = 15,
-            NEON = 16, CREDITS = 17, FOREST = 18, FIGHT = 19, STADIUM = 20, FIREWORKS = 21;
+            NEON = 16, CREDITS = 17, FOREST = 18, FIGHT = 19, STADIUM = 20, FIREWORKS = 21, TECH = 22, CHASE = 23;
 
     // ------------------------------------------------------------------ what the picture shows
 
@@ -90,6 +90,7 @@ final class LedScenes {
         lum /= n;
         sat /= n;
         motion = hasPrev ? motion / n * 255 : 0;
+        if (motion > 55) lastCut = now;                                  // the picture changed completely: a cut
         prevGray = g;
         if (lumSlow < 0) lumSlow = (float) lum;
         lastFrameAt = now;
@@ -148,6 +149,13 @@ final class LedScenes {
         boolean aiDriven = false;
         if (LedAi.fresh(now)) {
             int ai = LedAi.scene(now);
+            boolean sure = LedAi.confidence() >= 0.8f;
+            // the picture must agree for "colour" scenes, unless the AI is very sure
+            if (ai == RAIN && !sure && rainy < 0.3f && lumSlow > 0.45f) ai = NONE;
+            if (ai == NIGHT && !sure && lumSlow > 0.35f) ai = NONE;
+            if (ai == SNOW && !sure && lumSlow < 0.25f) ai = NONE;
+            if (ai == SUNSET && !sure && gold < 0.2f && lumSlow < 0.12f) ai = NONE;
+            if (ai == CHASE && motionSlow < 7f) ai = NONE;                 // cars standing still are no chase
             if (ai != NONE && ai != FIRE && ai != FIGHT) {
                 pick = ai;
                 aiDriven = true;
@@ -279,10 +287,12 @@ final class LedScenes {
             if (on.lightning)
                 return out(255, Math.round(150 + 60 * k), Math.round(60 * k), Math.max(level, 0.35f + 0.65f * k), 1, BOOM);
         }
+        // while the AI plays a scene light, only the big moments above may interrupt it
+        boolean aiHolds = LedAi.fresh(now) && LedAi.scene(now) != NONE && ambient != NONE;
         // strobe on loud beats (music modes only)
-        if (on.strobe && musicMode && (t = now - strobeAt) < 70) return out(255, 255, 255, 1f, 1, STROBE);
+        if (on.strobe && musicMode && !aiHolds && (t = now - strobeAt) < 70) return out(255, 255, 255, 1f, 1, STROBE);
         // police lights
-        if (on.police && picture && now < policeUntil) {
+        if (on.police && picture && !aiHolds && now < policeUntil) {
             boolean redTurn = (now / 250) % 2 == 0;
             return redTurn ? out(255, 0, 0, 1f, 1, POLICE) : out(0, 40, 255, 1f, 1, POLICE);
         }
@@ -337,6 +347,10 @@ final class LedScenes {
                 case FIREWORKS:
                     if (on.fireworks) return look(sceneFireworks, null, now, r, g, b, level, FIREWORKS, 0, 0, 0, 0);
                     break;
+                case TECH:
+                    return look(sceneTech, null, now, r, g, b, level, TECH, 0, 0, 0, 0);
+                case CHASE:
+                    return look(sceneChase, null, now, r, g, b, level, CHASE, 0, 0, 0, 0);
                 default:
                     break;                                              // end credits: the dim warm look below
             }
@@ -449,6 +463,10 @@ final class LedScenes {
                 return look(sceneStadium, null, now, r, g, b, level, STADIUM, 0, 0, 0, 0);
             case FIREWORKS:
                 return look(sceneFireworks, null, now, r, g, b, level, FIREWORKS, 0, 0, 0, 0);
+            case TECH:
+                return look(sceneTech, null, now, r, g, b, level, TECH, 0, 0, 0, 0);
+            case CHASE:
+                return motionSlow > 6f ? look(sceneChase, null, now, r, g, b, level, CHASE, 0, 0, 0, 0) : out(r, g, b, level, 0, NONE);
             default:
                 return out(r, g, b, level, 0, NONE);
         }
@@ -461,7 +479,14 @@ final class LedScenes {
             sceneStorm = LedSceneModes.find("Rainstorm"), sceneSunset = LedSceneModes.find("Sunset"),
             sceneNeon = LedSceneModes.find("Neon night"), sceneForest = LedSceneModes.find("Forest"),
             sceneFire = LedSceneModes.find("Fireplace"), sceneFight = LedSceneModes.find("Fight"),
-            sceneStadium = LedSceneModes.find("Stadium"), sceneFireworks = LedSceneModes.find("Diwali");
+            sceneStadium = LedSceneModes.find("Stadium"), sceneFireworks = LedSceneModes.find("Diwali"),
+            sceneTech = LedSceneModes.find("Sci-fi"), sceneChase = LedSceneModes.find("Racing");
+    private static volatile long lastCut;
+
+    /** When the picture last cut to a new shot (the AI waits a moment after a cut). */
+    static long lastCut() {
+        return lastCut;
+    }
     private static int lookWhich = NONE;
     private static long lookSince;
 
@@ -480,7 +505,13 @@ final class LedScenes {
         if (sc != null) e = LedSceneModes.frame(sc, 90 + which, now, 100);
         else if (id >= 0) e = LedSceneModes.frame(id, now, 100);
         else e = new float[]{fr, fg, fb, fl, 1};
-        float in = Math.min(1f, (now - lookSince) / 800f);           // fade in
+        float[] gt = LedGenre.lookTweak();                            // the movie's genre: richer / darker
+        if (gt[1] != 1f) {
+            float avg = (e[0] + e[1] + e[2]) / 3f;
+            for (int i = 0; i < 3; i++) e[i] = Math.max(0, Math.min(255, avg + (e[i] - avg) * gt[1]));
+        }
+        e[3] = Math.min(1f, e[3] * gt[0]);
+        float in = Math.min(1f, (now - lookSince) / 1500f);          // a slow fade in (no jumps)
         float keep = 0.15f + 0.85f * (1 - in);                         // the picture's share
         float lv = Math.max(level * 0.35f, e[3]);
         return out(Math.round(e[0] + (r - e[0]) * keep), Math.round(e[1] + (g - e[1]) * keep), Math.round(e[2] + (b - e[2]) * keep),
@@ -514,6 +545,10 @@ final class LedScenes {
                 return "Stadium";
             case FIREWORKS:
                 return "Diwali";
+            case TECH:
+                return "Sci-fi";
+            case CHASE:
+                return "Racing";
             default:
                 return "";
         }
@@ -585,6 +620,10 @@ final class LedScenes {
                 return T.t("Sports / stadium");
             case FIREWORKS:
                 return T.t("Fireworks");
+            case TECH:
+                return T.t("Machines / technology");
+            case CHASE:
+                return T.t("Car chase / speed");
             default:
                 return "";
         }

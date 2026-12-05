@@ -64,6 +64,7 @@ public class LedActivity extends Activity {
     private LinearLayout scenesPanel, moodPanel, camPanel;
     private TextView camVal, camStatus;
     private ImageView camPreview, seenView;
+    private LedCamEditor camDraw;                              // the camera picture with the TV's 4 corners (small)
     private TextView seenLabel, areaVal, styleVal;
     private LinearLayout orderRow;
     private LinearLayout stylePanel;
@@ -1355,6 +1356,7 @@ public class LedActivity extends Activity {
             {LedMood.HAPPY, "smile", "Comedy / happy", "Sunny and lively"},
             {LedMood.SAD, "cloud-rain", "Sad / drama", "Dim, cool blue"},
             {LedMood.SCIFI, "orbit", "Sci-fi", "Electric cyan-blue with a soft shimmer"},
+            {LedMood.ANIMATION, "wand-sparkles", "Animation / fantasy", "Rich, colourful glow that slowly drifts through colours"},
             {LedMood.CALM, "sun-dim", "Calm", "Warm and steady"}};
 
     private void drawMood() {
@@ -1363,39 +1365,73 @@ public class LedActivity extends Activity {
                 ? T.t("Auto") + (C.moodLabel().isEmpty() ? "" : " · " + C.moodLabel()) : LedMood.name(pick));
         moodPanel.removeAllViews();
         moodNow = null;
+        final int pick2 = C.moodPick2();
         if (C.aiOnly()) {
             TextView ao = text(13, 0xFFF59E0B, false);
-            ao.setText(T.t("Off — AI only is on (top of the screen)."));
+            ao.setText(T.t("Mood colour is off in AI only — but what you choose here still tells the AI the movie's genre."));
             moodPanel.addView(ao);
-            return;
         }
         TextView n = text(13, Ui.DIM, false);
-        n.setText(T.t("Choose the movie's mood before you watch — e.g. Thriller for a mystery thriller — and the lights keep that mood for the whole movie, on top of the picture's colours and the movie effects. Auto lets ZH Play feel it from the scenes."));
+        n.setText(T.t("Choose the movie's mood / genre before you watch — one or two (e.g. Sci-fi + Thriller). The lights keep that mood for the whole movie, and the AI gets ready for the scenes such a movie has: sword fights, car chases, machines, magic… Auto lets ZH Play feel it, and find the genre from the movie's name."));
         n.setPadding(dp(2), dp(4), 0, dp(6));
         moodPanel.addView(n);
         List<View> mt = new ArrayList<>();
-        String chosen = "";
+        StringBuilder chosen = new StringBuilder();
         for (final Object[] x : MOODS) {
             final int id = (Integer) x[0];
-            boolean on = id == pick;
-            if (on) chosen = T.t((String) x[2]) + ": " + T.t((String) x[3]);
-            LinearLayout b = tile((String) x[1], T.t((String) x[2]), null, on, id != LedSync.MOOD_OFF, v -> {
-                if (id != LedSync.MOOD_OFF) cinema();
-                C.moodPick(id);
-                drawMood();
-                drawSwitches();
-                View again = moodPanel.findViewWithTag("mood" + id);
-                if (again != null) again.requestFocus();
-            });
+            boolean first = id == pick, second = id >= 0 && pick >= 0 && id == pick2;
+            boolean on = first || second;
+            if (on) chosen.append(chosen.length() > 0 ? "\n" : "").append(T.t((String) x[2])).append(": ").append(T.t((String) x[3]));
+            LinearLayout b = tile((String) x[1], T.t((String) x[2]), second ? T.t("2nd") : first && pick2 >= 0 && pick >= 0 ? T.t("1st") : null,
+                    on, id != LedSync.MOOD_OFF, v -> {
+                        int p1 = C.moodPick(), p2 = C.moodPick2();
+                        if (id < 0) {                                  // Off / Auto: alone
+                            C.moodPick(id);
+                            C.set("led_mood_pick2", LedMood.NONE2);
+                        } else {
+                            cinema();
+                            if (p1 < 0) {
+                                C.moodPick(id);
+                                C.set("led_mood_pick2", LedMood.NONE2);
+                            } else if (id == p1) {                     // tap the 1st again: the 2nd moves up (or Auto)
+                                C.moodPick(p2 >= 0 ? p2 : LedMood.AUTO);
+                                C.set("led_mood_pick2", LedMood.NONE2);
+                            } else if (id == p2) {
+                                C.set("led_mood_pick2", LedMood.NONE2);
+                            } else {
+                                C.set("led_mood_pick2", id);           // a second genre (Sci-fi + Thriller)
+                            }
+                        }
+                        drawMood();
+                        drawSwitches();
+                        View again = moodPanel.findViewWithTag("mood" + id);
+                        if (again != null) again.requestFocus();
+                    });
             b.setTag("mood" + id);
             mt.add(b);
         }
         moodPanel.addView(grid(mt, 16));
         TextView dsc = text(13, Ui.TEXT, false);
-        dsc.setText(chosen);
+        dsc.setText(chosen.toString());
         dsc.setPadding(dp(2), dp(10), 0, 0);
         moodPanel.addView(dsc);
-        if (pick == LedSync.MOOD_OFF) return;
+        // the genre for the AI: found from the movie's name when you leave it on Auto
+        List<View> gt = new ArrayList<>();
+        final boolean net = C.genreNet();
+        gt.add(tile("search", T.t("Find genre online"), null, net, false, v -> {
+            C.set("led_genre_net", !net);
+            drawMood();
+        }));
+        moodPanel.addView(grid(gt, 16));
+        TextView gl = text(13, Ui.TEXT, false);
+        gl.setText(T.t("AI expects") + ": " + C.genreLabel());
+        gl.setPadding(dp(2), dp(8), 0, 0);
+        moodPanel.addView(gl);
+        TextView gh = text(12, Ui.DIM, false);
+        gh.setText(T.t("With Auto, ZH Play looks the movie's name up once (TMDB if you set a TMDB key, otherwise Wikipedia) when it starts in ZH Play's player, and remembers it."));
+        gh.setPadding(dp(2), dp(4), 0, 0);
+        moodPanel.addView(gh);
+        if (pick == LedSync.MOOD_OFF || C.aiOnly()) return;
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(0, dp(10), 0, 0);
@@ -1431,6 +1467,7 @@ public class LedActivity extends Activity {
         camPanel.removeAllViews();
         camStatus = null;
         camPreview = null;
+        camDraw = null;
         if (C.remote()) {                                      // the camera is plugged into the TV
             TextView n = text(13, Ui.DIM, false);
             n.setText(T.t("The camera is plugged into the TV. Switch it on or off here; finding it, allowing it and aiming it are done on the TV."));
@@ -1445,6 +1482,7 @@ public class LedActivity extends Activity {
                 drawSwitches();
             }));
             camPanel.addView(grid(ct, 16));
+            addCamDraw();
             add(r, pill("tv", T.t("Camera setup on the TV"), false, v -> ((LedCtl.Remote) C).openOnTv()));
             camPanel.addView(wrap(r));
             camStatus = text(13, Ui.DIM, false);
@@ -1510,6 +1548,7 @@ public class LedActivity extends Activity {
                 drawSwitches();
             }));
             camPanel.addView(grid(ut, 16));
+            addCamDraw();
             // aiming preview + how much of the middle is the TV
             camPreview = new ImageView(this);
             camPreview.setScaleType(ImageView.ScaleType.FIT_XY);
@@ -1521,7 +1560,7 @@ public class LedActivity extends Activity {
             ar.setGravity(Gravity.CENTER_VERTICAL);
             ar.setPadding(0, dp(6), 0, 0);
             TextView at = text(14, Ui.TEXT, false);
-            at.setText(T.t("Picture area used"));
+            at.setText(T.t("Middle used (when the TV isn't drawn)"));
             at.setPadding(dp(2), 0, dp(10), 0);
             ar.addView(at);
             ar.addView(new Glide(this, 50, 100, LedCamera.cropPercent(), (val, done) -> Store.putInt("led_camera_crop", val)),
@@ -1534,7 +1573,113 @@ public class LedActivity extends Activity {
         showCamera();
     }
 
+    // ---- camera: zoom + draw the TV's 4 corners (tap the picture to make it big)
+
+    private void addCamDraw() {
+        TextView h = text(14, Ui.TEXT, true);
+        h.setText(T.t("Draw the TV") + (C.camQuad().isEmpty() ? "" : "  ✓"));
+        h.setPadding(dp(2), dp(12), 0, dp(2));
+        camPanel.addView(h);
+        TextView d = text(12, Ui.DIM, false);
+        d.setText(T.t("Camera at an angle? Put the 4 corners on the TV's 4 corners — only the TV picture is used (straightened), not the wall or the room. Tap the picture to make it big."));
+        d.setPadding(dp(2), 0, 0, dp(6));
+        camPanel.addView(d);
+        camDraw = new LedCamEditor(this);
+        camDraw.editable = false;
+        camDraw.set(C.camQuad());
+        camDraw.setOnClickListener(v -> openCamDraw());
+        camDraw.setClickable(true);
+        camDraw.setFocusable(true);
+        camDraw.setBackground(Ui.focusCard(this, 10));
+        camDraw.setPadding(dp(3), dp(3), dp(3), dp(3));
+        camPanel.addView(camDraw, new LinearLayout.LayoutParams(-1, -2));
+        camPanel.addView(zoomRow(null));
+        LinearLayout r = row();
+        add(r, pill("scan-line", T.t("Draw the TV (big)"), true, v -> openCamDraw()));
+        if (!C.camQuad().isEmpty())
+            add(r, pill("refresh-cw", T.t("Use the middle instead"), false, v -> {
+                C.set("led_cam_quad", "");
+                drawCamera();
+            }));
+        camPanel.addView(wrap(r));
+    }
+
+    private LinearLayout zoomRow(final Runnable after) {
+        LinearLayout zr = new LinearLayout(this);
+        zr.setGravity(Gravity.CENTER_VERTICAL);
+        zr.setPadding(0, dp(6), 0, 0);
+        TextView zt = text(14, Ui.TEXT, false);
+        zt.setText(T.t("Zoom"));
+        zt.setPadding(dp(2), 0, dp(10), 0);
+        zt.setMinWidth(dp(60));
+        zr.addView(zt);
+        zr.addView(new Glide(this, 100, 400, C.camZoom(), (val, done) -> {
+            if (done || !C.remote()) C.set("led_cam_zoom", val);
+            if (done) {
+                if (!C.remote()) LedCamera.zoomChanged(getApplicationContext());
+                if (after != null) after.run();
+            }
+        }), new LinearLayout.LayoutParams(0, dp(48), 1));
+        return zr;
+    }
+
+    /** The corner editor, full screen: big enough to place the corners exactly (finger or TV remote). */
+    private void openCamDraw() {
+        final android.app.Dialog dlg = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Ui.BG);
+        box.setPadding(dp(16), dp(12), dp(16), dp(12));
+        TextView t = text(17, Ui.TEXT, true);
+        t.setText(T.t("Draw the TV"));
+        box.addView(t);
+        TextView hint = text(12, Ui.DIM, false);
+        hint.setText(Ui.isTv(this) ? T.t("← → choose a corner · OK picks it up · arrows move it · OK puts it down. Zoom first if the TV is small in the picture.")
+                : T.t("Drag each green corner onto a corner of the TV. Zoom first if the TV is small in the picture."));
+        hint.setPadding(0, dp(4), 0, dp(8));
+        box.addView(hint);
+        final LedCamEditor ed = new LedCamEditor(this);
+        ed.set(C.camQuad());
+        ed.onChange = qq -> {
+            C.set("led_cam_quad", ed.text());
+            if (camDraw != null) camDraw.set(ed.text());
+        };
+        box.addView(ed, new LinearLayout.LayoutParams(-1, 0, 1));
+        box.addView(zoomRow(null));
+        LinearLayout r = row();
+        add(r, pill("refresh-cw", T.t("Reset corners"), false, v -> {
+            ed.set("");
+            C.set("led_cam_quad", ed.text());
+        }));
+        add(r, pill(null, T.t("Use the middle instead"), false, v -> {
+            C.set("led_cam_quad", "");
+            dlg.dismiss();
+        }));
+        add(r, pill("check", T.t("Done"), true, v -> {
+            C.set("led_cam_quad", ed.text());
+            dlg.dismiss();
+        }));
+        box.addView(wrap(r));
+        dlg.setContentView(box);
+        final Runnable feed = new Runnable() {                      // the camera picture, ~3 times a second
+            @Override
+            public void run() {
+                if (!dlg.isShowing()) return;
+                ed.picture(C.camView());
+                main.postDelayed(this, 330);
+            }
+        };
+        dlg.setOnDismissListener(x -> {
+            main.removeCallbacks(feed);
+            drawCamera();
+        });
+        dlg.show();
+        main.post(feed);
+        ed.requestFocus();
+    }
+
     private void showCamera() {
+        if (camDraw != null && camPanel.getVisibility() == View.VISIBLE) camDraw.picture(C.camView());
         if (camVal != null)
             camVal.setText(C.cameraActive() ? T.t("On") : C.cameraWanted() ? T.t("Waiting") : T.t("Off"));
         if (camStatus == null || camPanel.getVisibility() != View.VISIBLE) return;

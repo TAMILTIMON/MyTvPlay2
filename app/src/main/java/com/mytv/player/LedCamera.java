@@ -207,6 +207,7 @@ final class LedCamera {
         }
         try {
             CameraManager cm = (CameraManager) c.getSystemService(Context.CAMERA_SERVICE);
+            openedMinW = wantedMinW();
             Size sz = smallest(cm.getCameraCharacteristics(id));
             thread = new HandlerThread("led-camera");
             thread.start();
@@ -299,7 +300,7 @@ final class LedCamera {
         long bestA = Long.MAX_VALUE;
         for (Size s : all) {
             long a = (long) s.getWidth() * s.getHeight();
-            if (s.getWidth() >= (LedAi.enabled() && LedSync.aiMode() == LedSync.AI_CAM ? 320 : 160) && a < bestA) {   // AI with Cam: a sharper picture
+            if (s.getWidth() >= wantedMinW() && a < bestA) {        // zoom / AI with Cam: a sharper picture
                 bestA = a;
                 best = s;
             }
@@ -307,7 +308,137 @@ final class LedCamera {
         return best;
     }
 
-    private static int[] px = new int[W * H];
+    // ================================================================== zoom + the TV's 4 corners
+
+    /** Zoom 100 … 400 % (ZH Play enlarges the middle of the camera picture). */
+    static int zoom() {
+        return Math.max(100, Math.min(400, Store.getInt("led_cam_zoom", 100)));
+    }
+
+    /**
+     * The TV's 4 corners in the (zoomed) camera picture, 0..1: TL x,y, TR x,y, BR x,y, BL x,y — or null when not
+     * drawn (then the middle "picture area used" is taken). Set in the LED strip screen → Camera → Draw the TV.
+     */
+    static float[] quad() {
+        String q = Store.getStr("led_cam_quad", "");
+        if (q.isEmpty()) return null;
+        try {
+            String[] p = q.split(",");
+            if (p.length != 8) return null;
+            float[] f = new float[8];
+            for (int i = 0; i < 8; i++) f[i] = Math.max(0f, Math.min(1f, Float.parseFloat(p[i].trim())));
+            return f;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** A sharper camera picture is opened when zoomed in a lot, or when the AI uses the camera. */
+    static int wantedMinW() {
+        if (zoom() > 160) return 640;
+        if (LedAi.enabled() && LedSync.aiMode() == LedSync.AI_CAM) return 320;
+        return 160;
+    }
+
+    private static volatile int openedMinW = 160;
+
+    /** After a zoom change: the camera re-opens at a bigger size if it needs one. */
+    static void zoomChanged(Context c) {
+        if (active && wantedMinW() != openedMinW) {
+            stop();
+            start(c);
+        }
+    }
+
+    /** Where each output pixel is read from (worked out once, again only when zoom / corners / size change). */
+    private static final class Lut {
+        String key = "";
+        int[] at = new int[0];                                  // y * iw + x for each output pixel
+    }
+
+    private static final Lut LUT_SMALL = new Lut(), LUT_AI = new Lut(), LUT_VIEW = new Lut();
+
+    private static void build(Lut l, int iw, int ih, int w, int h, boolean useQuad) {
+        float[] q = useQuad ? quad() : null;
+        int z = zoom(), crop = useQuad ? cropPercent() : 100;
+        String key = iw + "x" + ih + ">" + w + "x" + h + "|" + z + "|" + crop + "|" + (q == null ? "-" : java.util.Arrays.toString(q));
+        if (key.equals(l.key)) return;
+        int[] at = l.at.length == w * h ? l.at : new int[w * h];
+        // homography: the unit square → the 4 corners (Heckbert's closed form)
+        double a = 0, b = 0, cc = 0, d = 0, e = 0, f = 0, g = 0, hh = 0;
+        if (q != null) {
+            double x0 = q[0], y0 = q[1], x1 = q[2], y1 = q[3], x2 = q[4], y2 = q[5], x3 = q[6], y3 = q[7];
+            double dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+            double den = dx1 * dy2 - dx2 * dy1;
+            if (Math.abs(dx3) < 1e-9 && Math.abs(dy3) < 1e-9 || Math.abs(den) < 1e-12) {
+                a = x1 - x0; b = x3 - x0; cc = x0; d = y1 - y0; e = y3 - y0; f = y0;
+            } else {
+                g = (dx3 * dy2 - dx2 * dy3) / den;
+                hh = (dx1 * dy3 - dx3 * dy1) / den;
+                a = x1 - x0 + g * x1; b = x3 - x0 + hh * x3; cc = x0;
+                d = y1 - y0 + g * y1; e = y3 - y0 + hh * y3; f = y0;
+            }
+        }
+        float zf = z / 100f, c = Math.max(0.3f, Math.min(1f, crop / 100f));
+        for (int j = 0; j < h; j++) {
+            double v = (j + 0.5) / h;
+            for (int i = 0; i < w; i++) {
+                double u = (i + 0.5) / w, qx, qy;
+                if (q != null) {
+                    double den2 = g * u + hh * v + 1;
+                    qx = (a * u + b * v + cc) / den2;
+                    qy = (d * u + e * v + f) / den2;
+                } else {
+                    qx = 0.5 + (u - 0.5) * c;
+                    qy = 0.5 + (v - 0.5) * c;
+                }
+                int sx = (int) Math.round((0.5 + (qx - 0.5) / zf) * iw - 0.5), sy = (int) Math.round((0.5 + (qy - 0.5) / zf) * ih - 0.5);
+                sx = Math.max(0, Math.min(iw - 1, sx));
+                sy = Math.max(0, Math.min(ih - 1, sy));
+                at[j * w + i] = sy * iw + sx;
+            }
+        }
+        l.at = at;
+        l.key = key;
+    }
+
+    private static int[] px = new int[W * H];                  // reused: no new memory for each frame
+    private static int[] aiPx = new int[LedSync.AI_W * LedSync.AI_H];
+    static final int VIEW_W = 256, VIEW_H = 144;
+    private static final int[][] view = {new int[VIEW_W * VIEW_H], new int[VIEW_W * VIEW_H]};
+    private static volatile int viewIdx = -1;
+    private static volatile long viewAskAt, lastView;
+    private static volatile int viewSeq;
+
+    /** The corner editor is open: make the whole (zoomed) camera picture ~3 times a second for it. */
+    static void wantView() {
+        viewAskAt = System.currentTimeMillis();
+    }
+
+    /** The whole zoomed camera picture (VIEW_W × VIEW_H), or null. */
+    static int[] view() {
+        int i = viewIdx;
+        return i < 0 ? null : view[i];
+    }
+
+    static int viewSeq() {
+        return viewSeq;
+    }
+
+    /** The whole camera picture as a small JPEG (for the phone remote's corner editor). */
+    static String viewJpeg() {
+        int[] v = view();
+        if (v == null) return "";
+        try {
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(v, VIEW_W, VIEW_H, android.graphics.Bitmap.Config.ARGB_8888);
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, o);
+            b.recycle();
+            return android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
 
     private static void frame(ImageReader r) {
         Image img = null;
@@ -319,18 +450,25 @@ final class LedCamera {
             lastFrame = now;
             int iw = img.getWidth(), ih = img.getHeight();
             Image.Plane[] p = img.getPlanes();
-            int[] out = toArgb(p[0].getBuffer(), p[0].getRowStride(), p[0].getPixelStride(),
-                    p[1].getBuffer(), p[1].getRowStride(), p[1].getPixelStride(),
-                    p[2].getBuffer(), p[2].getRowStride(), p[2].getPixelStride(), iw, ih, W, H, cropPercent());
+            build(LUT_SMALL, iw, ih, W, H, true);
+            int[] out = new int[W * H];                               // (small: the preview keeps it)
+            toArgb(p, iw, LUT_SMALL, out);
             last = out;
             lastW = W;
             lastH = H;
             LedSync.cameraFrame(out, W, H, now);
-            if (LedSync.aiCamWanted() && LedAi.due(now)) {           // 🧠 AI with Cam: a bigger copy for the AI engine
-                int[] big = toArgb(p[0].getBuffer(), p[0].getRowStride(), p[0].getPixelStride(),
-                        p[1].getBuffer(), p[1].getRowStride(), p[1].getPixelStride(),
-                        p[2].getBuffer(), p[2].getRowStride(), p[2].getPixelStride(), iw, ih, LedSync.AI_W, LedSync.AI_H, cropPercent());
-                LedSync.aiCamera(big, LedSync.AI_W, LedSync.AI_H, now);
+            if (LedSync.aiCamWanted() && LedAi.due(now)) {           // 🧠 AI with Cam: the TV's area, bigger, for the AI
+                build(LUT_AI, iw, ih, LedSync.AI_W, LedSync.AI_H, true);
+                toArgb(p, iw, LUT_AI, aiPx);
+                LedSync.aiCamera(aiPx, LedSync.AI_W, LedSync.AI_H, now);
+            }
+            if (now - viewAskAt < 3000 && now - lastView > 300) {    // the corner editor is open
+                lastView = now;
+                build(LUT_VIEW, iw, ih, VIEW_W, VIEW_H, false);
+                int k = viewIdx == 0 ? 1 : 0;
+                toArgb(p, iw, LUT_VIEW, view[k]);
+                viewIdx = k;
+                viewSeq++;
             }
         } catch (Throwable ignored) {
         } finally {
@@ -338,33 +476,28 @@ final class LedCamera {
         }
     }
 
+    /** YUV_420_888 → ARGB through a look-up table. Pure Java (buffers only). */
+    private static void toArgb(Image.Plane[] p, int iw, Lut l, int[] o) {
+        ByteBuffer y = p[0].getBuffer(), u = p[1].getBuffer(), v = p[2].getBuffer();
+        int yRow = p[0].getRowStride(), yPix = p[0].getPixelStride(), uRow = p[1].getRowStride(), uPix = p[1].getPixelStride(),
+                vRow = p[2].getRowStride(), vPix = p[2].getPixelStride();
+        int[] at = l.at;
+        int n = Math.min(o.length, at.length);
+        for (int k = 0; k < n; k++) {
+            int sy = at[k] / iw, sx = at[k] - sy * iw;
+            int Y = y.get(sy * yRow + sx * yPix) & 255;
+            int U = (u.get((sy / 2) * uRow + (sx / 2) * uPix) & 255) - 128;
+            int V = (v.get((sy / 2) * vRow + (sx / 2) * vPix) & 255) - 128;
+            int R = clamp(Math.round(Y + 1.402f * V));
+            int G = clamp(Math.round(Y - 0.344f * U - 0.714f * V));
+            int B = clamp(Math.round(Y + 1.772f * U));
+            o[k] = 0xFF000000 | (R << 16) | (G << 8) | B;
+        }
+    }
+
     /** How much of the middle of the camera picture is used (the TV), 50..100 %. */
     static int cropPercent() {
         return Store.getInt("led_camera_crop", 80);
-    }
-
-    /**
-     * The middle part of a YUV_420_888 picture, shrunk to w×h ARGB. Pure Java (buffers only).
-     */
-    static int[] toArgb(ByteBuffer y, int yRow, int yPix, ByteBuffer u, int uRow, int uPix, ByteBuffer v, int vRow, int vPix,
-                        int iw, int ih, int w, int h, int cropPct) {
-        int[] o = new int[w * h];
-        float c = Math.max(0.3f, Math.min(1f, cropPct / 100f));
-        float cw = iw * c, chh = ih * c, x0 = (iw - cw) / 2f, y0 = (ih - chh) / 2f;
-        for (int j = 0; j < h; j++) {
-            int sy = Math.min(ih - 1, (int) (y0 + (j + 0.5f) * chh / h));
-            for (int i = 0; i < w; i++) {
-                int sx = Math.min(iw - 1, (int) (x0 + (i + 0.5f) * cw / w));
-                int Y = y.get(sy * yRow + sx * yPix) & 255;
-                int U = (u.get((sy / 2) * uRow + (sx / 2) * uPix) & 255) - 128;
-                int V = (v.get((sy / 2) * vRow + (sx / 2) * vPix) & 255) - 128;
-                int R = clamp(Math.round(Y + 1.402f * V));
-                int G = clamp(Math.round(Y - 0.344f * U - 0.714f * V));
-                int B = clamp(Math.round(Y + 1.772f * U));
-                o[j * w + i] = 0xFF000000 | (R << 16) | (G << 8) | B;
-            }
-        }
-        return o;
     }
 
     private static int clamp(int v) {

@@ -1,5 +1,9 @@
 package com.mytv.player;
 
+import android.app.ActivityManager;
+import android.content.ComponentCallbacks2;
+import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 
 import com.google.mlkit.vision.common.InputImage;
@@ -15,12 +19,16 @@ import java.util.concurrent.Executors;
 
 /**
  * 🧠 AI scene engine for the LED strip: Google's on-device image recognition (ML Kit image labelling — the model is
- * inside the app, no internet, nothing leaves the TV) looks at the movie about 1–2 times a second and says what is
- * in the picture: rain, sea, snow, forest, fire, fireworks, a stadium, a party, a fight, space, night, a sunset…
- * or a room with people (then no scene light, so a grey room isn't mistaken for rain).
+ * inside the app, no internet, nothing leaves the TV) looks at the movie now and then and says what is in the
+ * picture: rain, sea, snow, forest, fire, fireworks, a stadium, a party, a fight, a car chase, machines / space…
+ * or people in a room (then no scene light).
  *
- * The fast rules in {@link LedScenes} still do the quick moments (lightning flashes, booms, hits); this engine
- * decides WHAT KIND of scene it is. Switch: LED strip → AI scene engine (top of the screen).
+ * Light on memory (old TVs have ~1 GB): one picture buffer, reused; how often it looks depends on the TV's memory;
+ * it pauses when Android says memory is low and frees the model when it isn't needed.
+ *
+ * Steady: a scene light stays at least ~7 s, changes only when several looks in a row agree, ignores the frames
+ * right after a cut and face close-ups. The movie's genre (Movie mood tiles, or found from the movie's name)
+ * tells it which scenes to expect.
  */
 final class LedAi {
     private LedAi() {
@@ -35,29 +43,97 @@ final class LedAi {
     private static ImageLabeler labeler;
     private static boolean broken;                     // the model couldn't load on this device
     private static volatile boolean busy;
-    private static volatile long lastStart, lastDone;
+    private static volatile long lastStart, lastDone, lastUsed, pausedUntil, lastMemCheck;
     private static volatile int inferMs = 400;         // how long one look takes on this TV (measured)
     private static volatile int scene = LedScenes.NONE;
+    private static volatile long sceneSince;
     private static volatile boolean indoor, outdoor;
     private static volatile float sceneConf;
     private static volatile String seen = "";          // top labels, for the screen
-    private static final int[] hist = new int[3];
-    private static final float[] histConf = new float[3];
+    private static final int HIST = 6;
+    private static final int[] hist = new int[HIST];
+    private static final float[] histConf = new float[HIST];
     private static int histN;
+    private static Bitmap buf;                          // the one picture buffer, reused
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "zh-led-ai");
         t.setPriority(Thread.MIN_PRIORITY + 1);        // never slows the video
         return t;
     });
 
-    /** Time between looks: as fast as this TV allows (~twice the time one look takes), at least 0.45 s. */
+    // ------------------------------------------------------------------ memory: how much this TV can afford
+
+    private static int tierMs = -1;
+    private static Context app;
+
+    /** Called once (LedSync.start): measures the TV's memory and listens for "memory low". */
+    static synchronized void init(Context c) {
+        if (app != null) return;
+        app = c.getApplicationContext();
+        try {
+            ActivityManager am = (ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE);
+            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            long mb = mi.totalMem / (1024 * 1024);
+            boolean low = am.isLowRamDevice() || am.getMemoryClass() <= 96;
+            tierMs = low || mb <= 1300 ? 1800 : mb <= 2600 ? 900 : 450;   // 1 GB TV: every ~2 s · 2 GB: ~1 s · more: fast
+        } catch (Throwable t) {
+            tierMs = 1200;
+        }
+        try {
+            app.registerComponentCallbacks(new ComponentCallbacks2() {
+                @Override
+                public void onTrimMemory(int level) {
+                    if (level >= TRIM_MEMORY_RUNNING_LOW && level < TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_MODERATE) memoryLow();
+                }
+
+                @Override
+                public void onConfigurationChanged(Configuration n) {
+                }
+
+                @Override
+                public void onLowMemory() {
+                    memoryLow();
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Android is short of memory: free the model and rest for a minute (the movie matters more). */
+    static void memoryLow() {
+        pausedUntil = System.currentTimeMillis() + 60_000;
+        close();
+    }
+
+    static boolean paused(long now) {
+        return now < pausedUntil;
+    }
+
+    /** Time between looks: by the TV's memory, never faster than the model allows; calm genres look less often. */
     static int interval() {
-        return Math.max(450, Math.min(2500, inferMs * 2));
+        int base = tierMs > 0 ? tierMs : 1200;
+        int ms = Math.max(base, Math.min(3000, inferMs * 2));
+        return Math.round(ms * LedGenre.pace());
     }
 
     /** Should the next frame be given to the engine? (cheap check, before making a bigger copy of the picture) */
     static boolean due(long now) {
-        return enabled() && !broken && !busy && now - lastStart >= interval();
+        if (!enabled() || broken || busy || now < pausedUntil || now - lastStart < interval()) return false;
+        if (now - LedScenes.lastCut() < 600) return false;                    // just after a cut: wait for the new shot
+        if (now - lastMemCheck > 5000 && app != null) {                         // ask Android every few seconds
+            lastMemCheck = now;
+            try {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                ((ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mi);
+                if (mi.lowMemory) {
+                    memoryLow();
+                    return false;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return true;
     }
 
     /** The scene the engine sees right now (LedScenes.NONE when nothing special or the engine is off / out of date). */
@@ -65,12 +141,11 @@ final class LedAi {
         return fresh(now) ? scene : LedScenes.NONE;
     }
 
-    /** The engine has a recent answer (≤ 4 s). */
+    /** The engine has a recent answer. */
     static boolean fresh(long now) {
-        return enabled() && !broken && now - lastDone < 4000;
+        return enabled() && !broken && now >= pausedUntil && now - lastDone < Math.max(4000, interval() * 3L);
     }
 
-    /** People in a room, an office, a car… → rule-based nature scenes are not allowed. */
     static boolean indoor(long now) {
         return fresh(now) && indoor;
     }
@@ -95,7 +170,20 @@ final class LedAi {
         return inferMs;
     }
 
-    /** A picture from the movie (any size; ~224×126 is best). Returns at once; the answer comes ~0.2–0.5 s later. */
+    static float confidence() {
+        return sceneConf;
+    }
+
+    /** The engine's picture buffer (AI_W × AI_H), reused for every look. */
+    static synchronized Bitmap buffer(int w, int h) {
+        if (buf == null || buf.isRecycled() || buf.getWidth() != w || buf.getHeight() != h) {
+            if (buf != null && !buf.isRecycled()) buf.recycle();
+            buf = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        }
+        return buf;
+    }
+
+    /** A picture from the movie (best: the engine's own buffer). Returns at once; the answer comes a little later. */
     static void look(Bitmap b) {
         if (b == null || !due(System.currentTimeMillis())) return;
         try {
@@ -110,6 +198,7 @@ final class LedAi {
         busy = true;
         final long t0 = System.currentTimeMillis();
         lastStart = t0;
+        lastUsed = t0;
         try {
             labeler.process(InputImage.fromBitmap(b, 0))
                     .addOnSuccessListener(EXEC, labels -> {
@@ -133,13 +222,20 @@ final class LedAi {
         }
     }
 
-    /** From pixels (screen follow): makes the picture first. */
+    /** From pixels (screen follow, camera): copied into the one reused buffer. */
     static void look(int[] px, int w, int h) {
         if (!due(System.currentTimeMillis())) return;
         try {
-            look(Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888));
+            Bitmap b = buffer(w, h);
+            b.setPixels(px, 0, w, 0, 0, w, h);
+            look(b);
         } catch (Throwable ignored) {
         }
+    }
+
+    /** Frees the model when it hasn't been used for a while (no movie, effects off). Called by LedSync's loop. */
+    static void idle(long now) {
+        if (labeler != null && !busy && now - lastUsed > 30_000) close();
     }
 
     // ------------------------------------------------------------------ what the labels mean
@@ -148,30 +244,38 @@ final class LedAi {
      * Words in the model's labels → our scenes. Matching ignores case and also finds the word inside a longer
      * label ("Musical instrument" → "musical"). A label the model doesn't have just never matches.
      */
-    private static final Object[][] GROUPS = {
+    static final Object[][] GROUPS = {
             {LedScenes.RAIN, new String[]{"rain", "storm", "umbrella", "puddle", "raincoat", "thunderstorm", "drizzle", "monsoon"}},
             {LedScenes.UNDERWATER, new String[]{"underwater", "sea", "ocean", "beach", "surfing", "swimming", "aquarium", "coral", "reef",
-                    "wave", "boat", "ship", "sailing", "waterfall", "lake", "river", "diving", "scuba", "fish", "dolphin", "shark", "whale"}},
+                    "wave", "boat", "ship", "sailing", "waterfall", "lake", "river", "diving", "scuba", "dolphin", "shark", "whale"}},
             {LedScenes.SNOW, new String[]{"snow", "skiing", "ski", "sled", "snowboarding", "iceberg", "glacier", "frost", "winter", "polar bear"}},
             {LedScenes.FOREST, new String[]{"forest", "jungle", "tree", "plant", "garden", "grass", "field", "farm", "leaf", "flower",
                     "rainforest", "woodland", "meadow", "vegetation", "park", "bamboo"}},
             {LedScenes.FIRE, new String[]{"bonfire", "fire", "flame", "campfire", "candle", "explosion", "lava", "volcano", "torch"}},
             {LedScenes.FIREWORKS, new String[]{"fireworks", "firework", "sparkler", "diwali"}},
-            {LedScenes.STADIUM, new String[]{"stadium", "soccer", "football", "cricket", "sports", "team", "player", "athlete", "racing",
-                    "basketball", "tennis", "hockey", "baseball", "rugby", "competition", "race track"}},
+            {LedScenes.STADIUM, new String[]{"stadium", "soccer", "football", "cricket", "sports", "team", "player", "athlete",
+                    "basketball", "tennis", "hockey", "baseball", "rugby", "competition"}},
             {LedScenes.FIGHT, new String[]{"wrestling", "boxing", "martial arts", "karate", "kung fu", "combat", "fighting", "sword", "weapon",
-                    "gun", "soldier", "army", "military", "battle", "war"}},
+                    "gun", "soldier", "army", "military", "battle", "war", "knight", "armour", "armor"}},
+            {LedScenes.CHASE, new String[]{"car", "vehicle", "motorcycle", "racing", "race car", "truck", "police car", "sports car",
+                    "motorbike", "highway", "helicopter", "speedboat", "jet"}},
+            {LedScenes.TECH, new String[]{"robot", "machine", "computer", "spaceship", "spacecraft", "laser", "electronics", "screen",
+                    "cyborg", "hologram", "technology", "server", "circuit", "monitor", "aircraft", "drone", "neon"}},
             {LedScenes.NEON, new String[]{"party", "concert", "nightclub", "disco", "dance", "dancing", "stage", "musical", "musician",
-                    "festival", "carnival", "club", "dj", "performance", "neon"}},
+                    "festival", "carnival", "club", "dj", "performance"}},
             {LedScenes.SPACE, new String[]{"space", "galaxy", "star", "planet", "astronaut", "rocket", "nebula", "universe", "moon", "satellite"}},
             {LedScenes.SUNSET, new String[]{"sunset", "sunrise", "dusk", "dawn", "afterglow", "desert"}},
             {LedScenes.NIGHT, new String[]{"night", "darkness", "midnight", "skyline", "city lights"}},
     };
 
-    /** People and rooms: a scene light would be wrong. */
-    private static final String[] INDOOR = {"room", "sitting", "interaction", "smile", "selfie", "television", "computer", "desk", "couch",
+    /** Rooms: a scene light would be wrong. */
+    private static final String[] ROOM = {"room", "sitting", "interaction", "television", "computer desk", "desk", "couch",
             "sofa", "bed", "kitchen", "restaurant", "office", "bathroom", "classroom", "living room", "shelf", "table", "chair", "curtain",
-            "conversation", "meeting", "portrait", "face", "glasses", "suit", "car interior", "dashboard"};
+            "meeting", "car interior", "dashboard"};
+
+    /** A face close-up: says nothing about the scene — the current scene light stays. */
+    private static final String[] PERSON = {"face", "smile", "selfie", "portrait", "glasses", "beard", "hair", "eyelash", "lip",
+            "skin", "nose", "chin", "forehead", "eyebrow", "moustache", "cool", "fun", "happy", "person"};
 
     /** Outside but nothing special: the colour rules may still find rain / night / a sunset. */
     private static final String[] OUTDOOR = {"sky", "cloud", "road", "street", "building", "skyscraper", "city", "town", "vehicle", "car",
@@ -182,17 +286,20 @@ final class LedAi {
         int i = label.indexOf(word);
         if (i < 0) return false;
         boolean startOk = i == 0 || label.charAt(i - 1) == ' ', endOk = i + word.length() == label.length() || label.charAt(i + word.length()) == ' ';
-        return startOk && endOk;                                       // whole words only ("star" ≠ "starfish"… nearly)
+        return startOk && endOk;                                       // whole words only ("star" ≠ "starfish")
     }
+
+    private static final int KEEP = -100;                             // a look that says nothing (face close-up)
 
     private static void decide(List<ImageLabel> labels, long now) {
         float[] score = new float[32];
-        float in = 0, out = 0;
+        float room = 0, person = 0, out = 0, any = 0;
         StringBuilder top = new StringBuilder();
         int shown = 0;
         for (ImageLabel l : labels) {
             String t = l.getText() == null ? "" : l.getText().toLowerCase(Locale.ROOT).trim();
             float c = l.getConfidence();
+            any = Math.max(any, c);
             if (shown < 4 && c >= 0.45f) {
                 if (top.length() > 0) top.append(", ");
                 top.append(l.getText()).append(' ').append(Math.round(c * 100)).append('%');
@@ -207,51 +314,57 @@ final class LedAi {
                     }
                 }
             }
-            for (String w : INDOOR) if (has(t, w)) in = Math.max(in, c);
+            for (String w : ROOM) if (has(t, w)) room = Math.max(room, c);
+            for (String w : PERSON) if (has(t, w)) person = Math.max(person, c);
             for (String w : OUTDOOR) if (has(t, w)) out = Math.max(out, c);
         }
+        // the movie's genre: expected scenes get a little help, unexpected ones must be very clear
         int best = LedScenes.NONE;
         float bc = 0;
         for (int s = 0; s < score.length; s++) {
-            if (score[s] > bc) {
-                bc = score[s];
+            if (score[s] <= 0) continue;
+            float v = score[s] + LedGenre.bonus(s);
+            float need = LedGenre.expected(s) ? 0.5f
+                    : s == LedScenes.CHASE || s == LedScenes.TECH ? 1.15f : 0.85f;   // cars / screens are everywhere: only in films that have them
+            if (v >= need && v > bc) {
+                bc = v;
                 best = s;
             }
         }
-        if (bc < 0.55f || in > bc + 0.15f) {                          // not sure enough, or clearly people in a room
-            best = LedScenes.NONE;
-            bc = 0;
-        }
-        indoor = in >= 0.6f && best == LedScenes.NONE;
+        if (best != LedScenes.NONE && room > bc + 0.15f) best = LedScenes.NONE;       // clearly people in a room
+        int look;
+        if (best != LedScenes.NONE) look = best;
+        else if (person >= 0.5f && room < 0.6f && out < 0.5f) look = KEEP;           // a face close-up: keep the scene
+        else look = LedScenes.NONE;
+        indoor = room >= 0.6f && best == LedScenes.NONE;
         outdoor = out >= 0.5f;
         seen = top.toString();
-        // steady but quick: a very sure answer counts at once, otherwise 2 of the last 3 looks must agree
-        if (histN == hist.length) {
-            System.arraycopy(hist, 1, hist, 0, hist.length - 1);
-            System.arraycopy(histConf, 1, histConf, 0, histConf.length - 1);
+        if (look == KEEP) return;
+        // history of the last looks
+        if (histN == HIST) {
+            System.arraycopy(hist, 1, hist, 0, HIST - 1);
+            System.arraycopy(histConf, 1, histConf, 0, HIST - 1);
             histN--;
         }
-        hist[histN] = best;
+        hist[histN] = look;
         histConf[histN] = bc;
         histN++;
+        // steady: change only when the recent looks agree; a new scene light stays ≥ 7 s
+        int recent = Math.min(histN, 4), votes = 0, last2Sure = 0;
+        for (int i = histN - recent; i < histN; i++) if (hist[i] == look) votes++;
+        for (int i = Math.max(0, histN - 2); i < histN; i++) if (hist[i] == look && histConf[i] >= 0.85f) last2Sure++;
+        boolean held = scene != LedScenes.NONE && now - sceneSince < 7000;
         int pick = scene;
-        if (best != LedScenes.NONE && bc >= 0.8f) pick = best;
-        else {
-            for (int i = 0; i < histN; i++) {
-                int same = 0;
-                for (int j = 0; j < histN; j++) if (hist[j] == hist[i]) same++;
-                if (same >= 2) {
-                    pick = hist[i];
-                    break;
-                }
-            }
+        if (look == LedScenes.NONE) {
+            if (votes >= 3 && !held) pick = LedScenes.NONE;                           // 3 of the last 4 say "nothing"
+        } else if (look != scene) {
+            if (last2Sure >= 2 || votes >= 3 && !held || scene == LedScenes.NONE && votes >= 2) pick = look;
         }
-        scene = pick;
-        sceneConf = bc;
-    }
-
-    static float confidence() {
-        return sceneConf;
+        if (pick != scene) {
+            scene = pick;
+            sceneSince = now;
+        }
+        sceneConf = look == scene ? bc : sceneConf;
     }
 
     static synchronized void reset() {
@@ -262,14 +375,17 @@ final class LedAi {
         lastDone = 0;
     }
 
-    /** Frees the model (when the LED strip is switched off). */
-    static void close() {
+    /** Frees the model and the picture buffer. */
+    static synchronized void close() {
         try {
             if (labeler != null) labeler.close();
         } catch (Throwable ignored) {
         }
         labeler = null;
+        boolean wasBusy = busy;
         busy = false;
+        if (buf != null && !buf.isRecycled() && !wasBusy) buf.recycle();   // (in use by a look: just let it go)
+        buf = null;
         reset();
     }
 }
