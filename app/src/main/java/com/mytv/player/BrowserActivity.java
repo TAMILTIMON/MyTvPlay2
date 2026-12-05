@@ -1217,6 +1217,8 @@ public class BrowserActivity extends AppCompatActivity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 String u = r.getUrl().toString();
+                WebResourceResponse castShim = BrowserCast.intercept(u);     // 📺 site Cast buttons → ZH Play TV
+                if (castShim != null) return castShim;
                 if (!r.isForMainFrame() && Shield.blocked(u, hosts.get(v))) {
                     Shield.counted();
                     Integer n = pageBlocked.get(v);
@@ -1238,6 +1240,7 @@ public class BrowserActivity extends AppCompatActivity {
                     v.evaluateJavascript(Shield.youtubeJs(), null);
                 }
                 if (pr >= 70) injectMedia(v);
+                if (pr >= 10) BrowserCast.inject(v);                    // no-op when it's already there (document start)
                 loading.setProgress(pr);
                 loading.setVisibility(pr >= 100 ? View.INVISIBLE : View.VISIBLE);
             }
@@ -1342,6 +1345,7 @@ public class BrowserActivity extends AppCompatActivity {
                 hideCustom();
             }
         });
+        castBridge().attach(web);                                    // 📺 site Cast buttons → ZH Play TV
         web.addJavascriptInterface(new Object() {
             @android.webkit.JavascriptInterface
             public void ad() {
@@ -3376,7 +3380,18 @@ public class BrowserActivity extends AppCompatActivity {
         String[] names = new String[us.size()];
         for (int i = 0; i < names.length; i++) names[i] = found.get(us.get(i));
         new UiDialog(this).setTitle(T.t("Videos on this page"))
-                .setItems(names, (d, w) -> offer(us.get(w), found.get(us.get(us.indexOf(names[w])) != null ? us.get(w) : us.get(0)))).show();
+                .setItems(names, (d, w) -> {
+                    if (w < 0 || w >= us.size()) return;
+                    String n = names[w];
+                    if (n != null && n.startsWith("📡 ")) n = n.substring(n.indexOf("·") + 1).trim();   // "📡 Stream · master.m3u8" → page title is nicer
+                    if (n != null && (n.isEmpty() || n.toLowerCase(Locale.US).matches("(master|index|playlist|video|stream)\\.(m3u8|mpd)"))) n = null;
+                    try {
+                        offer(us.get(w), n);
+                    } catch (Exception e) {
+                        CrashLog.record("Browser video list", String.valueOf(e));
+                        UiKit.makeToast(this, T.t("Could not open this video"), Toast.LENGTH_SHORT).show();
+                    }
+                }).show();
     }
 
     /** A YouTube video: listen, add to Music, play on the TV, picture-in-picture. */
@@ -3426,6 +3441,48 @@ public class BrowserActivity extends AppCompatActivity {
                 .setPositiveButton(T.t("OK"), null)
                 .setNeutralButton(T.t("Get YTDLnis"), (d, w) -> openYtdlnisInstall()).show());
         new UiDialog(this).setTitle(title).setItems(labels.toArray(new String[0]), (d, w) -> acts.get(w).run()).show();
+    }
+
+    private BrowserCast cast;
+
+    private BrowserCast castBridge() {
+        if (cast == null) cast = new BrowserCast(this, new BrowserCast.Host() {
+            @Override
+            public String bestStream() {
+                return bestFoundStream();
+            }
+
+            @Override
+            public String withHeaders(String url, String referer) {
+                return BrowserActivity.this.withHeaders(url, referer);
+            }
+
+            @Override
+            public boolean isTv() {
+                return tv;
+            }
+        });
+        return cast;
+    }
+
+    /** The stream a site's own player is playing (for Cast from hls.js players with blob: addresses). */
+    private String bestFoundStream() {
+        String best = null, video = null;
+        for (String u : found.keySet()) {
+            String l = u.toLowerCase(Locale.US);
+            if (Formats.isTorrent(u) || u.startsWith("magnet:")) continue;
+            if (l.contains(".m3u8") || l.contains(".mpd")) {
+                if (best == null || l.contains("master") || l.contains("playlist")) best = u;   // a master playlist has every quality
+            } else if (video == null || !l.contains(".ts")) video = u;
+        }
+        return best != null ? best : video;
+    }
+
+    private String withHeaders(String u, String referer) {
+        if (u == null || !u.startsWith("http")) return u;
+        if (referer == null || !referer.startsWith("http")) return withHeaders(u);
+        String ua = web.getSettings().getUserAgentString();
+        return u + "|Referer=" + Uri.encode(referer) + "&User-Agent=" + Uri.encode(ua);
     }
 
     private String withHeaders(String u) {
