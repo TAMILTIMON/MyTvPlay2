@@ -3370,6 +3370,25 @@ public class BrowserActivity extends AppCompatActivity {
         return BrowserRelay.wrap(url, ref, h != null ? h[1] : null, ua);
     }
 
+    /**
+     * Playing a site's HLS stream on this device: through this device's own relay (127.0.0.1), so the
+     * video engine gets the browser's Referer / Origin / cookies and clean pieces (some sites hide them
+     * behind fake picture headers, which the engine can choke on).
+     */
+    private String localPlayLink(String url) {
+        if (url == null || !url.startsWith("http") || !BrowserRelay.enabled() || !url.toLowerCase(Locale.US).contains(".m3u8"))
+            return withHeaders(url);
+        try {
+            RemoteService.start(this);
+            String[] h = foundHdr.get(url);
+            String ref = h != null && h[0] != null ? h[0] : (web == null ? null : web.getUrl());
+            String ua = web == null ? Net.UA : web.getSettings().getUserAgentString();
+            return BrowserRelay.wrap("127.0.0.1", url, ref, h != null ? h[1] : null, ua);
+        } catch (Exception e) {
+            return withHeaders(url);
+        }
+    }
+
     private void sniff(String url, String mime) {
         if (!url.startsWith("http")) return;
         String l = url.toLowerCase(Locale.US);
@@ -3569,8 +3588,8 @@ public class BrowserActivity extends AppCompatActivity {
         labels.add(T.t(tv ? "▶ Play on this TV" : "▶ Play on this phone"));
         acts.add(() -> {
             List<Store.Item> one = new ArrayList<>();
-            one.add(new Store.Item(t, withHeaders(url), ""));
-            Store.addRecent(one.get(0));
+            one.add(new Store.Item(t, localPlayLink(url), ""));
+            Store.addRecent(new Store.Item(t, withHeaders(url), ""));   // Recent keeps the lasting link
             Remote.play(this, one, 0);
         });
         final String tvIp = Store.getStr("last_tv", "");

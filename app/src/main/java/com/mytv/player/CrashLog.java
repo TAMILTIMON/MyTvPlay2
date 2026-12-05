@@ -123,10 +123,21 @@ final class CrashLog {
         if (!ver.equals(lastVer)) return;                        // just updated: the installer closed it, not a crash
         if (javaCrash || (!player && !screen)) return;
         StringBuilder sb = new StringBuilder();
+        String why = exitReason(c);
+        String wl = why.toLowerCase(java.util.Locale.ROOT);
+        if (wl.contains("webview") && (wl.contains("install") || wl.contains("package"))) {
+            // Not a ZH Play crash: Android closes every app that shows web pages while it updates WebView
+            sb.append("Android closed ZH Play because it was updating “Android System WebView” (the part that shows web pages). ")
+                    .append("Every app using it is closed during that update. This is not a ZH Play crash — once the update finishes it stops.\n")
+                    .append("Tip: let the Play Store finish its updates on the TV (or turn off auto-update while watching).\n");
+            sb.append("\nAndroid says: ").append(why).append('\n');
+            record("Closed by Android (WebView update)", sb.toString());
+            return;
+        }
         sb.append(player ? "ZH Play closed by itself while a video was playing.\n" : "ZH Play closed by itself while it was on the screen.\n");
         sb.append("(No Java error — usually a crash inside the video engine, or Android stopping the app.)\n");
-        String why = exitReason(c);
         if (!why.isEmpty()) sb.append("\nAndroid says: ").append(why).append('\n');
+        else if (Build.VERSION.SDK_INT >= 30) sb.append("\nAndroid didn't record a reason for this close.\n");
         sb.append("\n--- Recent log ---\n").append(logcat(3000));
         record(player ? "Closed while playing" : "Closed unexpectedly", sb.toString());
     }
@@ -147,11 +158,16 @@ final class CrashLog {
                 }
             }
             if (i == null) return "";
+            // Only a record newer than the last one we reported (it used to repeat an old reason every time)
+            long ts = i.getTimestamp(), seen = Store.getLong("crash_exit_ts", 0);
+            if (ts <= seen) return "";
+            Store.putLong("crash_exit_ts", ts);
             String[] names = {"unknown", "exit itself", "signaled", "low memory", "crash", "native crash", "not responding (ANR)",
                     "initialization failure", "permission change", "excessive resource use", "user requested", "user stopped",
                     "dependency died", "other", "freezer", "package state change", "package updated"};
             int r = i.getReason();
-            String s = (r >= 0 && r < names.length ? names[r] : "reason " + r) + (i.getDescription() != null ? " — " + i.getDescription() : "");
+            String s = (r >= 0 && r < names.length ? names[r] : "reason " + r) + (i.getDescription() != null ? " — " + i.getDescription() : "")
+                    + " (" + new java.text.SimpleDateFormat("d MMM, h:mm:ss a", java.util.Locale.US).format(new java.util.Date(ts)) + ")";
             if (r == android.app.ApplicationExitInfo.REASON_ANR || r == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) {
                 try (java.io.InputStream in = i.getTraceInputStream()) {
                     if (in != null) {
