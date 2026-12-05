@@ -155,6 +155,7 @@ public class PlayerActivity extends AppCompatActivity {
             return;
         }
         Remote.player = this;
+        VideoEnhance.newSession();
         startSession();
         handleIntent(getIntent());
     }
@@ -864,7 +865,7 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean swHintShown;
 
     private static boolean wantTexture() {
-        return Store.getInt("bright", 100) > 100;
+        return Store.getInt("bright", 100) > 100 || VideoEnhance.needsTexture();   // ✨ the enhancer's colour matrix too
     }
 
     /** Hooks the video to the screen: a SurfaceView normally (fastest, like VLC), a TextureView for the boost. */
@@ -893,19 +894,168 @@ public class PlayerActivity extends AppCompatActivity {
     private void applyBoost() {
         android.view.TextureView tv = findTexture(videoLayout);
         if (tv == null) return;
-        int b = Store.getInt("bright", 100);
-        if (b <= 100) {
+        // brightness boost + ✨ movie enhancer (style by genre, smart scene adjust) — one colour matrix on the graphics chip
+        android.graphics.ColorMatrix cm = VideoEnhance.matrix(Store.getInt("bright", 100));
+        if (cm == null) {
             tv.setLayerPaint(null);
             return;
         }
-        float scale = b / 100f, contrast = 1f + (b - 100) / 400f, k = scale * contrast, t = 128f * (1f - contrast);
         android.graphics.Paint p = new android.graphics.Paint();
-        p.setColorFilter(new android.graphics.ColorMatrixColorFilter(new android.graphics.ColorMatrix(new float[]{
-                k, 0, 0, 0, t,
-                0, k, 0, 0, t,
-                0, 0, k, 0, t,
-                0, 0, 0, 1, 0})));
+        p.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
         tv.setLayerPaint(p);
+    }
+
+    // ===================================================================== ✨ movie enhancer
+
+    private String enhKey = "";                    // the VLC filters the playing video was started with
+    private String enhUrl = "";
+    private int enhRestarts, enhLostPrev = -1, enhShownPrev = -1;
+    private long enhLastStats;
+    private android.graphics.Bitmap enhBmp;
+    private int[] enhPx;
+
+    /** Settings changed (menu, phone remote): picture output, colour matrix and — if needed — the filters. */
+    void enhanceChanged() {
+        if (mp == null) return;
+        switchVideoOutput();
+        applyBoost();
+        Store.Item it = current();
+        if (it == null) return;
+        int vh = Store.getInt("vh_" + Thumbs.key(it.u), 0);
+        String key = VideoEnhance.filterKey(this, vh, Store.getInt("hw", 0) == 1);
+        if (!key.equals(enhKey) && mp.getLength() > 0) {             // the filters changed: continue where we are
+            enhRestarts = 0;
+            startMedia(it, Math.max(0, mp.getTime()), new ArrayList<>(addedSubs));
+        }
+    }
+
+    /** The video's size is known (Vout): remember it; start again once if this video should get other filters. */
+    private void enhanceVideoKnown() {
+        try {
+            Store.Item it = current();
+            if (it == null || mp == null) return;
+            IMedia.Track t = mp.getCurrentVideoTrack();
+            if (!(t instanceof IMedia.VideoTrack)) return;
+            int h = ((IMedia.VideoTrack) t).height;
+            if (h <= 0) return;
+            String k = "vh_" + Thumbs.key(it.u);
+            if (Store.getInt(k, 0) != h) Store.putInt(k, h);
+            String want = VideoEnhance.filterKey(this, h, Store.getInt("hw", 0) == 1);
+            if (!want.equals(enhKey) && enhRestarts < 1 && !channelMode()) {
+                enhRestarts++;
+                final long at = Math.max(0, mp.getTime());
+                final List<String> subs = new ArrayList<>(addedSubs);
+                handler.post(() -> startMedia(it, at, subs));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Every tick: smart scene adjust (tiny picture → slow changes) and the stutter guard. */
+    private void enhanceTick() {
+        if (mp == null || !VideoEnhance.on() || !mp.isPlaying()) return;
+        if (VideoEnhance.sceneOn() && textureOut) {
+            android.view.TextureView tv = findTexture(videoLayout);
+            if (tv != null && tv.isAvailable()) {
+                try {
+                    if (enhBmp == null) enhBmp = android.graphics.Bitmap.createBitmap(32, 18, android.graphics.Bitmap.Config.ARGB_8888);
+                    if (enhPx == null) enhPx = new int[32 * 18];
+                    tv.getBitmap(enhBmp);                             // reused: no new memory
+                    enhBmp.getPixels(enhPx, 0, 32, 0, 0, 32, 18);
+                    VideoEnhance.analyze(enhPx);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (VideoEnhance.step(0.5f)) applyBoost();
+        }
+        long now = System.currentTimeMillis();
+        if (enhKey.isEmpty() || enhKey.equals("s0|d0") || now - enhLastStats < 5000) return;
+        enhLastStats = now;
+        try {                                                         // lost frames? (VLC's statistics, read safely)
+            Object m = mp.getClass().getMethod("getMedia").invoke(mp);
+            if (m == null) return;
+            Object st = m.getClass().getMethod("getStats").invoke(m);
+            try {
+                m.getClass().getMethod("release").invoke(m);
+            } catch (Throwable ignored) {
+            }
+            if (st == null) return;
+            int lost = st.getClass().getField("lostPictures").getInt(st), shown = st.getClass().getField("displayedPictures").getInt(st);
+            if (enhLostPrev >= 0 && shown > enhShownPrev) {
+                int dl = lost - enhLostPrev, ds = shown - enhShownPrev;
+                if (ds > 0 && dl > Math.max(6, ds * 0.12f)) {               // more than ~12 % lost: too heavy for this TV
+                    Store.Item it = current();
+                    int vh = it == null ? 0 : Store.getInt("vh_" + Thumbs.key(it.u), 0);
+                    if (it != null && VideoEnhance.stepDown(this, vh)) {
+                        osd("✨ " + T.t("Enhancer lowered — the TV was dropping frames"));
+                        enhLostPrev = -1;
+                        startMedia(it, Math.max(0, mp.getTime()), new ArrayList<>(addedSubs));
+                        return;
+                    }
+                }
+            }
+            enhLostPrev = lost;
+            enhShownPrev = shown;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Menu → Movie enhancer. */
+    private void menuEnhance() {
+        Store.Item it = current();
+        int vh = it == null ? 0 : Store.getInt("vh_" + Thumbs.key(it.u), 0);
+        boolean sw = Store.getInt("hw", 0) == 1;
+        final String[] items = {
+                T.t("Movie enhancer") + ": " + T.t(VideoEnhance.on() ? "On" : "Off"),
+                T.t("Picture style") + ": " + VideoEnhance.styleLabel(),
+                T.t("Smart scene adjust (dark / bright / grey scenes)") + ": " + T.t(Store.getBool("enh_scene", true) ? "On" : "Off"),
+                T.t("Crispness") + ": " + T.t(VideoEnhance.SHARP[Math.min(4, VideoEnhance.sharp())]),
+                T.t("Noise reduction (SD videos)") + ": " + T.t(VideoEnhance.denoise() ? "On" : "Off"),
+                T.t("TV profile") + ": " + DeviceProfile.label(this),
+                T.t("Now") + ": " + (vh > 0 ? vh + "p · " : "") + VideoEnhance.filterLabel(this, vh, sw)};
+        new UiDialog(this).setTitle("✨ " + T.t("Movie enhancer")).setItems(items, (d, w) -> {
+            switch (w) {
+                case 0:
+                    VideoEnhance.remote(this, "enh_on", VideoEnhance.on() ? "0" : "1");
+                    menuEnhance();
+                    break;
+                case 1: {
+                    String[] n = new String[VideoEnhance.STYLES.length];
+                    for (int i = 0; i < n.length; i++) n[i] = T.t(VideoEnhance.STYLES[i]);
+                    choose(T.t("Picture style"), n, VideoEnhance.style(), new IntCb() {
+                        public void on(int i) {
+                            VideoEnhance.remote(PlayerActivity.this, "enh_style", String.valueOf(i));
+                            if (!VideoEnhance.on()) VideoEnhance.remote(PlayerActivity.this, "enh_on", "1");
+                        }
+                    });
+                    break;
+                }
+                case 2:
+                    VideoEnhance.remote(this, "enh_scene", Store.getBool("enh_scene", true) ? "0" : "1");
+                    menuEnhance();
+                    break;
+                case 3: {
+                    String[] n = new String[VideoEnhance.SHARP.length];
+                    for (int i = 0; i < n.length; i++) n[i] = T.t(VideoEnhance.SHARP[i]);
+                    choose(T.t("Crispness"), n, VideoEnhance.sharp(), new IntCb() {
+                        public void on(int i) {
+                            VideoEnhance.remote(PlayerActivity.this, "enh_sharp", String.valueOf(i));
+                        }
+                    });
+                    break;
+                }
+                case 4:
+                    VideoEnhance.remote(this, "enh_denoise", VideoEnhance.denoise() ? "0" : "1");
+                    menuEnhance();
+                    break;
+                case 5:
+                    DeviceProfile.dialog(this, this::enhanceChanged);
+                    break;
+                default:
+                    if (!sw) UiKit.makeToast(this, T.t("Crispness and noise reduction need the Software decoder: Menu → Decoder & buffer"), Toast.LENGTH_LONG).show();
+                    break;
+            }
+        }).show();
     }
 
     private static android.view.TextureView findTexture(View v) {
@@ -1181,6 +1331,7 @@ public class PlayerActivity extends AppCompatActivity {
     private void onTick() {
         tickN++;
         updateChip();
+        enhanceTick();                                               // ✨ movie enhancer
         if (mp != null && mp.getLength() > 0) LedScenes.progress(mp.getTime() / (float) mp.getLength());   // end credits (LED strip)
         if (tickN % 2 == 0) updateAudioView();
         if (mp != null && mp.isPlaying()) {
@@ -1870,6 +2021,17 @@ public class PlayerActivity extends AppCompatActivity {
         if (startMs > 0) m.addOption(String.format(Locale.US, ":start-time=%.2f", startMs / 1000.0));
         if (Store.getInt("hw", 0) == 1) m.setHWDecoderEnabled(false, false);
         if (it.u.contains("127.0.0.1:" + RemoteService.PORT + "/torrent/")) m.addOption(":network-caching=8000");
+        {                                                            // ✨ crispness / noise reduction (software decoder only)
+            if (!it.u.equals(enhUrl)) {
+                enhUrl = it.u;
+                enhRestarts = 0;
+            }
+            int vh = Store.getInt("vh_" + Thumbs.key(it.u), 0);
+            boolean sw = Store.getInt("hw", 0) == 1;
+            for (String op : VideoEnhance.mediaOptions(this, vh, sw)) m.addOption(op);
+            enhKey = VideoEnhance.filterKey(this, vh, sw);
+            enhLostPrev = -1;
+        }
         // brighter than normal is done on the GPU (applyBoost) — the video chip keeps decoding,
         // so 1080p / HEVC stays smooth (VLC's software filter used to switch decoding to the CPU)
         if (it.u.startsWith("http")) {
@@ -2171,6 +2333,7 @@ public class PlayerActivity extends AppCompatActivity {
                     break;
                 case MediaPlayer.Event.Vout:
                     applyAspect();
+                    handler.postDelayed(() -> enhanceVideoKnown(), 900);   // ✨ the video's size → the right filters
                     break;
                 case MediaPlayer.Event.EndReached:
                     handler.post(new Runnable() {
@@ -2921,6 +3084,8 @@ public class PlayerActivity extends AppCompatActivity {
         acts.add(new Runnable() { public void run() { menuZoom(); } });
         labels.add(T.t("Equalizer: ") + eqLabel());
         acts.add(new Runnable() { public void run() { menuEq(); } });
+        labels.add("✨ " + T.t("Movie enhancer") + ": " + (VideoEnhance.on() ? VideoEnhance.styleLabel() : T.t("Off")));
+        acts.add(new Runnable() { public void run() { menuEnhance(); } });
         labels.add(T.t("Pro equalizer (like Music)") + ": " + (MusicFx.VIDEO.on() ? MusicFx.VIDEO.presetLabel() : T.t("Off")));
         acts.add(new Runnable() { public void run() { PowerEqActivity.openVideo(PlayerActivity.this); } });
         labels.add(T.t("Volume / boost: ") + (muted ? "muted" : volume + "%"));

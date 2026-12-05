@@ -704,6 +704,8 @@ public class WebServer extends NanoHTTPD {
                     String v = val(p, "v");
                     String b = val(p, "b");
                     if (c != null && c.startsWith("led")) return msg(LedSync.remote(ctx, c, v));   // 💡 LED strip from the phone
+                    if (c != null && (c.startsWith("enh_") || c.equals("tv_res") || c.equals("tv_ram")))
+                        return msg(VideoEnhance.remote(ctx, c, v));            // ✨ movie enhancer + TV profile from the phone
                     if ("proeq".equals(c)) {                       // the music-style equalizer for the video player, on the TV
                         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> PowerEqActivity.openVideo(ctx));
                         return msg(T.t("Pro equalizer opened on the TV"));
@@ -1281,6 +1283,7 @@ public class WebServer extends NanoHTTPD {
         o.put("batch", true);                       // …and cloud bundles (the fast lane from outside home)
         o.put("voice", !VoiceMsg.off());            // 🎙 voice messages allowed on this TV
         o.put("led", LedSync.stateJson());          // 💡 LED strip panel on the phone
+        o.put("enh", VideoEnhance.json(ctx));       // ✨ movie enhancer + TV profile
         boolean tvDark = !"light".equals(Store.getStr("theme", "dark"));
         int[] pc = Palette.resolve(tvDark);
         o.put("pal", new JSONObject().put("i", Palette.index()).put("custom", Palette.hasCustom()).put("dark", tvDark)

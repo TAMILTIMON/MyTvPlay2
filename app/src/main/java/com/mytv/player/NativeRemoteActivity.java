@@ -1971,6 +1971,57 @@ public class NativeRemoteActivity extends AppCompatActivity {
         er.addView(presetBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
         e.addView(er);
         full(e, btn(T.t("Pro equalizer (like Music) — open on the TV"), false, v -> cmd("proeq", "")));
+        {                                                           // ✨ Movie enhancer + 📺 TV profile (fits the app to the TV)
+            LinearLayout en = card(p, "✨ " + T.t("Movie enhancer & TV profile"));
+            full(en, btn(T.t("Movie enhancer: on / off"), true, v -> {
+                JSONObject x = S.optJSONObject("enh");
+                cmd("enh_on", x != null && x.optBoolean("on") ? "0" : "1");
+            }));
+            full(en, btn(T.t("Picture style") + "…", false, v -> {
+                JSONObject x = S.optJSONObject("enh");
+                String[] n = new String[VideoEnhance.STYLES.length];
+                for (int i = 0; i < n.length; i++) n[i] = T.t(VideoEnhance.STYLES[i]);
+                new UiDialog(this).setTitle(T.t("Picture style")).setSingleChoiceItems(n, x == null ? 0 : x.optInt("style"), (d, w) -> {
+                    d.dismiss();
+                    cmd("enh_style", String.valueOf(w));
+                    if (x != null && !x.optBoolean("on")) cmd("enh_on", "1");
+                }).show();
+            }));
+            full(en, btn(T.t("Smart scene adjust: on / off"), false, v -> {
+                JSONObject x = S.optJSONObject("enh");
+                cmd("enh_scene", x != null && !x.optBoolean("scene", true) ? "1" : "0");
+            }));
+            full(en, btn(T.t("Crispness") + "…", false, v -> {
+                JSONObject x = S.optJSONObject("enh");
+                String[] n = new String[VideoEnhance.SHARP.length];
+                for (int i = 0; i < n.length; i++) n[i] = T.t(VideoEnhance.SHARP[i]);
+                new UiDialog(this).setTitle(T.t("Crispness")).setSingleChoiceItems(n, x == null ? 4 : x.optInt("sharp", 4), (d, w) -> {
+                    d.dismiss();
+                    cmd("enh_sharp", String.valueOf(w));
+                }).show();
+            }));
+            full(en, btn(T.t("Noise reduction (SD videos): on / off"), false, v -> {
+                JSONObject x = S.optJSONObject("enh");
+                cmd("enh_denoise", x != null && !x.optBoolean("denoise", true) ? "1" : "0");
+            }));
+            full(en, btn("📺 " + T.t("TV profile (HD / Full HD / 4K · RAM)") + "…", false, v -> {
+                JSONObject x = S.optJSONObject("enh");
+                JSONObject tvp = x == null ? null : x.optJSONObject("tv");
+                String cur = tvp == null ? "" : tvp.optString("label");
+                new UiDialog(this).setTitle(T.t("TV profile") + (cur.isEmpty() ? "" : " — " + cur))
+                        .setItems(new String[]{T.t("Screen") + "…", T.t("Memory (RAM)") + "…"}, (d, w) -> {
+                            if (w == 0) {
+                                final int[] rv = {0, 720, 1080, 2160};
+                                new UiDialog(this).setTitle(T.t("Screen")).setItems(new String[]{T.t("Auto (find it)"), "HD (720p)", "Full HD (1080p)", "4K (2160p)"},
+                                        (d2, k) -> cmd("tv_res", String.valueOf(rv[k]))).show();
+                            } else {
+                                final int[] mv = {0, 1, 2, 4};
+                                new UiDialog(this).setTitle(T.t("Memory (RAM)")).setItems(new String[]{T.t("Auto (find it)"), "1 GB", "2 GB", "4 GB " + T.t("or more")},
+                                        (d2, k) -> cmd("tv_ram", String.valueOf(mv[k]))).show();
+                            }
+                        }).show();
+            }));
+        }
         eq = new EqView(this);
         eq.setBands(PlayerActivity.eqLabels(), new float[11]);
         eq.setListener((i, db) -> {

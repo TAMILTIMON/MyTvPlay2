@@ -83,6 +83,7 @@ public final class SettingsDialog {
                 "🎙  " + T.t("Voice messages & stickers from phones") + ": " + (VoiceMsg.off() ? T.t("Off") : T.t("On")),
                 "💡  " + T.t("LED strip") + ": " + LedSync.modeLabel(),
                 "🐞  " + T.t("Crash logs") + " (" + CrashLog.count() + ")",
+                "📺  " + T.t("TV profile (screen & memory)") + ": " + DeviceProfile.label(a),
                 T.t("ℹ  Phone remote address: http://") + Net.ip() + ":" + RemoteService.PORT};
         new UiDialog(a).setTitle(T.t("⚙  Settings")).setItems(items, new DialogInterface.OnClickListener() {
             @Override
@@ -282,6 +283,12 @@ public final class SettingsDialog {
                         break;
                     case 27:
                         CrashLogActivity.open(a);
+                        break;
+                    case 28:
+                        DeviceProfile.dialog(a, () -> {
+                            PlayerActivity pl = Remote.player;
+                            if (pl != null) pl.enhanceChanged();
+                        });
                         break;
                     default:
                         break;

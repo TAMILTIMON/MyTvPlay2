@@ -70,16 +70,7 @@ final class LedAi {
     static synchronized void init(Context c) {
         if (app != null) return;
         app = c.getApplicationContext();
-        try {
-            ActivityManager am = (ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE);
-            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
-            am.getMemoryInfo(mi);
-            long mb = mi.totalMem / (1024 * 1024);
-            boolean low = am.isLowRamDevice() || am.getMemoryClass() <= 96;
-            tierMs = low || mb <= 1300 ? 1800 : mb <= 2600 ? 900 : 450;   // 1 GB TV: every ~2 s · 2 GB: ~1 s · more: fast
-        } catch (Throwable t) {
-            tierMs = 1200;
-        }
+        tierMs = DeviceProfile.aiTierMs(app);                       // TV profile: 1 GB every ~2 s · 2 GB ~1 s · 4 GB+ fast
         try {
             app.registerComponentCallbacks(new ComponentCallbacks2() {
                 @Override
@@ -112,7 +103,7 @@ final class LedAi {
 
     /** Time between looks: by the TV's memory, never faster than the model allows; calm genres look less often. */
     static int interval() {
-        int base = tierMs > 0 ? tierMs : 1200;
+        int base = app != null ? DeviceProfile.aiTierMs(app) : tierMs > 0 ? tierMs : 1200;   // follows a changed TV profile
         int ms = Math.max(base, Math.min(3000, inferMs * 2));
         return Math.round(ms * LedGenre.pace());
     }
