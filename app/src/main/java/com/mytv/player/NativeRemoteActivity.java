@@ -1971,6 +1971,11 @@ public class NativeRemoteActivity extends AppCompatActivity {
         er.addView(presetBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
         e.addView(er);
         full(e, btn(T.t("Pro equalizer (like Music) — open on the TV"), false, v -> cmd("proeq", "")));
+        {                                                           // 🚀 this phone plays the movie for the TV
+            LinearLayout pb = card(p, "🚀 " + T.t("Phone boost — this phone plays for the TV"));
+            label(pb, T.t("The phone reads the movie (Seedr, torrent, any link), enhances it and sends the TV an easy stream. Smooth on small TVs; the LED strip still follows the picture."));
+            full(pb, btn(T.t("Open Phone boost") + "…", true, v -> PhoneBoostActivity.open(this, null, null)));
+        }
         {                                                           // 📱 this phone does the TV's AI work
             LinearLayout ah = card(p, "📱 " + T.t("Use this phone for the TV's AI"));
             final TextView info = label(ah, "");

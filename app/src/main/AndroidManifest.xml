@@ -118,6 +118,7 @@
         android:requestLegacyExternalStorage="true"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true">
+        <activity android:name=".PhoneBoostActivity" android:exported="false" />
 
         <activity
             android:name=".MainActivity"
@@ -680,6 +681,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Media-style notification that remote-controls a TV on the local network" />
+        </service>
+
+        <service
+            android:name=".PhoneBoostService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Plays the user's video for their own TV on the local network (decodes, enhances and streams it)" />
         </service>
 
         <service

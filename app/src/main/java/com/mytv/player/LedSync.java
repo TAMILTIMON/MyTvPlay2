@@ -332,7 +332,8 @@ final class LedSync {
         boolean blind = movieOn() && playerShown && !playerUsable && !screen;
         if (playerShown && (movieOn() || motionOn()) && now - lastSample > 120) {
             lastSample = now;
-            sampleMovie();
+            if (boostActive(now)) boostSample(now);             // 🚀 phone boost: the phone's pictures, timed to the TV
+            else sampleMovie();
         }
         // the LED strip screen is trying effects: leave the strip alone, then back to colours
         if (now < holdUntil) {
@@ -510,6 +511,94 @@ final class LedSync {
     private static Bitmap small;                                 // the reused 48×27 copy
     private static volatile boolean copying;
     private static int[] bigPx;
+
+    // ------------------------------------------------------------------ 🚀 phone boost: pictures from the phone
+
+    private static final java.util.TreeMap<Long, int[]> BOOST = new java.util.TreeMap<>();   // media ms → 48×27 picture
+    private static volatile String boostSid = "";
+    private static volatile int boostW = 48, boostH = 27;
+    private static volatile long boostLastIn, boostT0 = -1, playerMs = -1, playerMsAt;
+    private static volatile boolean playerBoost;
+
+    /** /boostframes from the phone: [{t: ms, px: RGB bytes (base64)}], plus now and then a bigger picture for the AI. */
+    static void boostFrames(String sid, int w, int h, String frames, String aiT, String aiJpeg) {
+        try {
+            if (sid == null) return;
+            synchronized (BOOST) {
+                if (!sid.equals(boostSid)) {                            // a new session (seek): start over
+                    BOOST.clear();
+                    boostSid = sid;
+                    boostT0 = -1;
+                }
+                org.json.JSONArray a = new org.json.JSONArray(frames == null ? "[]" : frames);
+                for (int i = 0; i < a.length(); i++) {
+                    org.json.JSONObject f = a.getJSONObject(i);
+                    byte[] rgb = android.util.Base64.decode(f.optString("px"), android.util.Base64.DEFAULT);
+                    int n = w * h;
+                    if (rgb.length < n * 3) continue;
+                    int[] px = new int[n];
+                    for (int k = 0; k < n; k++)
+                        px[k] = 0xFF000000 | ((rgb[k * 3] & 255) << 16) | ((rgb[k * 3 + 1] & 255) << 8) | (rgb[k * 3 + 2] & 255);
+                    BOOST.put(f.optLong("t"), px);
+                }
+                long pos = boostPos();
+                while (!BOOST.isEmpty() && (BOOST.size() > 420 || pos >= 0 && BOOST.firstKey() < pos - 5000)) BOOST.pollFirstEntry();
+                boostW = w;
+                boostH = h;
+            }
+            boostLastIn = System.currentTimeMillis();
+            if (aiJpeg != null && !aiJpeg.isEmpty() && aiWanted() && LedAi.due(System.currentTimeMillis())) {   // the AI gets a bigger picture
+                byte[] j = android.util.Base64.decode(aiJpeg, android.util.Base64.DEFAULT);
+                Bitmap b = android.graphics.BitmapFactory.decodeByteArray(j, 0, j.length);
+                if (b != null) {
+                    Bitmap buf = LedAi.buffer(b.getWidth(), b.getHeight());
+                    new android.graphics.Canvas(buf).drawBitmap(b, 0, 0, null);
+                    b.recycle();
+                    LedAi.look(buf);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** The player: where it is (ms) and whether it plays a phone boost stream. Called every tick. */
+    static void playerTime(long ms, boolean boost) {
+        playerMs = ms;
+        playerMsAt = System.currentTimeMillis();
+        playerBoost = boost;
+        if (!boost) boostT0 = -1;
+    }
+
+    /** The boost stream's first picture is on screen: the player's clock at that moment = picture time 0. */
+    static void boostStart(long playerMsNow) {
+        boostT0 = playerMsNow;
+    }
+
+    /** Where the TV is in the phone's pictures (ms), or -1. */
+    static long boostPos() {
+        if (!playerBoost || playerMs < 0) return -1;
+        long t0 = boostT0 < 0 ? 0 : boostT0;
+        long drift = Math.min(1000, System.currentTimeMillis() - playerMsAt);   // since the last tick
+        return Math.max(0, playerMs - t0 + drift) + Store.getInt("led_boost_delay", 0);
+    }
+
+    static boolean boostActive(long now) {
+        return playerBoost && now - boostLastIn < 4000;
+    }
+
+    private static void boostSample(long now) {
+        long pos = boostPos();
+        if (pos < 0) return;
+        int[] px;
+        synchronized (BOOST) {
+            java.util.Map.Entry<Long, int[]> e = BOOST.floorEntry(pos);
+            if (e == null) e = BOOST.ceilingEntry(pos);
+            px = e == null ? null : e.getValue();
+        }
+        if (px == null) return;
+        if (hasPicture(px)) lastPlayerGood = now;
+        use(px.clone(), boostW, boostH, now, true);
+    }
 
     /** The AI engine's picture size (the model works on ~224 px; 16:9 keeps the whole frame). */
     static final int AI_W = 224, AI_H = 126;

@@ -696,6 +696,11 @@ public class WebServer extends NanoHTTPD {
                     return json(cr.toString());
                 }
 
+                case "/boostframes":                           // 🚀 phone boost: the phone's little pictures for the LED strip
+                    LedSync.boostFrames(val(p, "sid"), (int) parseLongSafe(val(p, "w"), 48), (int) parseLongSafe(val(p, "h"), 27),
+                            val(p, "frames"), val(p, "ait"), val(p, "ai"));
+                    return json("{\"ok\":true}");
+
                 case "/aijob":                                 // 📱 a phone helping the TV's AI asks for a picture
                     return json(AiHub.take(val(p, "id"), val(p, "name"), parseLongSafe(val(p, "wait"), 1500)).toString());
 
@@ -1292,6 +1297,7 @@ public class WebServer extends NanoHTTPD {
         o.put("led", LedSync.stateJson());          // 💡 LED strip panel on the phone
         o.put("enh", VideoEnhance.json(ctx));       // ✨ movie enhancer + TV profile
         o.put("aihub", AiHub.json());               // 📱 phones helping the TV's AI
+        o.put("boostPos", LedSync.boostPos());      // 🚀 phone boost: where the TV is in the phone's stream
         boolean tvDark = !"light".equals(Store.getStr("theme", "dark"));
         int[] pc = Palette.resolve(tvDark);
         o.put("pal", new JSONObject().put("i", Palette.index()).put("custom", Palette.hasCustom()).put("dark", tvDark)

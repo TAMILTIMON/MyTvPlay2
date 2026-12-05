@@ -481,6 +481,8 @@ public class SeedrActivity extends Activity {
             if (!onTv) {                                     // on the TV itself "Play" already plays here
                 labels.add("📺  " + T.t("Play on the TV"));
                 ids.add(1);
+                labels.add("🚀  " + T.t("Play on TV through this phone (boost)"));   // the phone does the heavy work
+                ids.add(6);
             }
         }
         labels.add("⬇  " + T.t("Download to this phone"));
@@ -496,6 +498,7 @@ public class SeedrActivity extends Activity {
             if (act == 4) rename(f);
             else if (act == 5) confirmDelete(f);
             else if ((act == 0 || act == 1) && f.playable()) playFrom(f, act == 1);   // then the rest of the folder
+            else if (act == 6) withLink(f, url -> PhoneBoostActivity.open(this, url, f.name));
             else withLink(f, url -> useLink(act, f.name, url));
         }).show();
     }

@@ -1356,6 +1356,10 @@ public class PlayerActivity extends AppCompatActivity {
         tickN++;
         updateChip();
         enhanceTick();                                               // ✨ movie enhancer
+        if (mp != null) {                                            // 🚀 phone boost: the LED strip follows the phone's pictures
+            Store.Item ci = current();
+            LedSync.playerTime(mp.getTime(), ci != null && ci.u.contains("/zhboost/"));
+        }
         if (mp != null && mp.getLength() > 0) LedScenes.progress(mp.getTime() / (float) mp.getLength());   // end credits (LED strip)
         if (tickN % 2 == 0) updateAudioView();
         if (mp != null && mp.isPlaying()) {
@@ -2052,7 +2056,8 @@ public class PlayerActivity extends AppCompatActivity {
             }
             int vh = Store.getInt("vh_" + Thumbs.key(it.u), 0);
             boolean sw = Store.getInt("hw", 0) == 1;
-            for (String op : VideoEnhance.mediaOptions(this, vh, sw)) m.addOption(op);
+            if (!it.u.contains("/zhboost/"))                         // (a phone boost stream is enhanced on the phone)
+                for (String op : VideoEnhance.mediaOptions(this, vh, sw)) m.addOption(op);
             enhKey = VideoEnhance.filterKey(this, vh, sw);
             enhLostPrev = -1;
         }
@@ -2360,6 +2365,10 @@ public class PlayerActivity extends AppCompatActivity {
                 case MediaPlayer.Event.Vout:
                     applyAspect();
                     handler.postDelayed(() -> enhanceVideoKnown(), 900);   // ✨ the video's size → the right filters
+                    handler.post(() -> {                                     // 🚀 phone boost: picture time 0 = now
+                        Store.Item ci = current();
+                        if (mp != null && ci != null && ci.u.contains("/zhboost/")) LedSync.boostStart(mp.getTime());
+                    });
                     break;
                 case MediaPlayer.Event.EndReached:
                     handler.post(new Runnable() {
