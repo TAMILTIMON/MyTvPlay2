@@ -63,16 +63,22 @@ public class AiHelperService extends Service {
         if (ip != null && !ip.isEmpty()) Store.putStr("ai_helper_tv", ip);
         Intent i = new Intent(c, AiHelperService.class);
         if (!on) {
-            c.stopService(i);
+            if (starting) stopAsked = true;                        // stop after startForeground (else Android crashes the app)
+            else c.stopService(i);
             return;
         }
         try {
+            starting = true;
+            stopAsked = false;
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
             else c.startService(i);
         } catch (Throwable t) {
+            starting = false;
             status = T.t("Couldn't start") + ": " + t.getMessage();
         }
     }
+
+    private static volatile boolean starting, stopAsked;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -92,11 +98,18 @@ public class AiHelperService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        Notification n = note(T.t("Waiting for a movie on the TV…"));
         try {
+            Notification n = note(T.t("Waiting for a movie on the TV…"));
             if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(ID, n);
         } catch (Throwable t) {
+            starting = false;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        starting = false;
+        if (stopAsked || !on()) {
+            stopAsked = false;
             stopSelf();
             return START_NOT_STICKY;
         }

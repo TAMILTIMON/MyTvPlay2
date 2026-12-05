@@ -104,9 +104,18 @@ public class PhoneBoostService extends Service {
         startMs = Math.max(0, fromMs);
         error = "";
         Intent i = new Intent(c, PhoneBoostService.class).setAction("play");
-        if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
-        else c.startService(i);
+        starting = true;
+        stopAsked = false;
+        try {
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+            else c.startService(i);
+        } catch (Throwable ex) {
+            starting = false;
+            error = T.t("Couldn't start") + ": " + ex.getMessage();
+        }
     }
+
+    private static volatile boolean starting, stopAsked;           // see onStartCommand
 
     static void seek(Context c, long ms) {
         if (url.isEmpty()) return;
@@ -115,7 +124,8 @@ public class PhoneBoostService extends Service {
 
     static void stop(Context c) {
         stopNow = true;
-        c.stopService(new Intent(c, PhoneBoostService.class));
+        if (starting) stopAsked = true;                            // stop after startForeground (else Android crashes the app)
+        else c.stopService(new Intent(c, PhoneBoostService.class));
         final String ip = Store.getStr("last_tv", "");
         if (!ip.isEmpty()) new Thread(() -> {
             try {
@@ -146,11 +156,18 @@ public class PhoneBoostService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        Notification n = note(title);
         try {
+            Notification n = note(title);
             if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(ID, n);
         } catch (Throwable t) {
+            starting = false;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        starting = false;
+        if (stopAsked) {
+            stopAsked = false;
             stopSelf();
             return START_NOT_STICKY;
         }

@@ -64,16 +64,28 @@ public class BrowserPlayService extends Service {
             new android.os.Handler(android.os.Looper.getMainLooper()).post(s::refresh);
             return;
         }
+        if (!isPlaying || starting) return;                        // nothing playing: no need to start (and no start twice)
         try {
             Intent i = new Intent(c, BrowserPlayService.class).setAction(A_UPDATE);
+            starting = true;
+            stopAsked = false;
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
             else c.startService(i);
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
+            starting = false;                                      // Android refused (e.g. the app is in the background)
         }
     }
 
+    /** A start is on its way (startForegroundService called, onStartCommand not yet): Android needs
+     *  startForeground() first — stopping now would crash ("did not then call startForeground"). */
+    private static volatile boolean starting, stopAsked;
+
     public static void stop(Context c) {
-        c.stopService(new Intent(c, BrowserPlayService.class));
+        if (starting) {
+            stopAsked = true;                                      // stops right after it has started properly
+        } else {
+            c.stopService(new Intent(c, BrowserPlayService.class));
+        }
         artist = "";
         artUrl = "";
         art = null;
@@ -107,6 +119,18 @@ public class BrowserPlayService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        // first thing, always: be a foreground service (Android gives only a few seconds)
+        if (!foreground()) {
+            starting = false;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        starting = false;
+        if (stopAsked) {
+            stopAsked = false;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         String a = intent == null ? null : intent.getAction();
         if (A_TOGGLE.equals(a)) send("toggle");
         else if (A_BACK.equals(a)) send("back");
@@ -120,8 +144,34 @@ public class BrowserPlayService extends Service {
         return START_NOT_STICKY;
     }
 
+    private boolean isForeground;
+
+    /** A simple notification right away; show() then fills in the details. False if Android refused. */
+    private boolean foreground() {
+        if (isForeground) return true;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            Notification.Builder b;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (nm != null) nm.createNotificationChannel(new NotificationChannel(CH, "ZH Browser", NotificationManager.IMPORTANCE_LOW));
+                b = new Notification.Builder(this, CH);
+            } else b = new Notification.Builder(this);
+            Notification n = b.setSmallIcon(R.drawable.lc_play).setContentTitle(title.isEmpty() ? T.t("Browser") : title)
+                    .setContentText(T.t("Playing in the background")).setShowWhen(false).build();
+            if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            else startForeground(ID, n);
+            isForeground = true;
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     void refresh() {
-        show();
+        try {
+            show();
+        } catch (Throwable ignored) {
+        }
         if (playing && !wake.isHeld()) wake.acquire(4 * 3600 * 1000L);
         else if (!playing && wake.isHeld()) wake.release();
     }
@@ -191,17 +241,27 @@ public class BrowserPlayService extends Service {
                 .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
         Notification n = b.build();
         try {
-            if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-            else startForeground(ID, n);
-            if (!playing) stopForeground(false);
-        } catch (Exception e) {
-            nm.notify(ID, n);
+            if (playing) {
+                if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                else startForeground(ID, n);
+                isForeground = true;
+            } else {
+                if (isForeground) stopForeground(false);           // paused: the notification stays, can be swiped away
+                isForeground = false;
+                nm.notify(ID, n);
+            }
+        } catch (Throwable e) {
+            try {
+                nm.notify(ID, n);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
     @Override
     public void onDestroy() {
         self = null;
+        starting = false;
         if (wake != null && wake.isHeld()) wake.release();
         if (session != null) session.release();
         super.onDestroy();
