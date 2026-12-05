@@ -24,6 +24,7 @@ public class WebServer extends NanoHTTPD {
     public WebServer(Context c, int port) {
         super(port);
         ctx = c.getApplicationContext();
+        BrowserRelay.Keep.init(ctx);
     }
 
     @Override
@@ -32,6 +33,7 @@ public class WebServer extends NanoHTTPD {
             String uri = s.getUri();
             if (uri.startsWith("/torrent/")) return torrent(s, uri);
             if (uri.startsWith("/local/")) return local(s, uri);   // random ids, needed by the TV player
+            if (uri.startsWith("/relay/")) return relay(s, uri);   // 📺 site videos through this phone (random ids)
             if (uri.startsWith("/fs/")) return phoneFiles(s, uri);  // "let the TV see this phone's videos"
             if (uri.equals("/logo.png") || uri.equals("/favicon.png")) {   // ZH Play logo for the web page
                 try {
@@ -899,7 +901,7 @@ public class WebServer extends NanoHTTPD {
             if (sender == null || sender.isEmpty() || sender.startsWith("127.") || sender.contains(":")) return u;
             java.net.URI x = new java.net.URI(u.trim());
             String path = x.getRawPath() == null ? "" : x.getRawPath();
-            if ("http".equals(x.getScheme()) && x.getPort() == RemoteService.PORT && (path.startsWith("/local/") || path.startsWith("/fs/"))
+            if ("http".equals(x.getScheme()) && x.getPort() == RemoteService.PORT && (path.startsWith("/local/") || path.startsWith("/fs/") || path.startsWith("/relay/"))
                     && !sender.equals(x.getHost())) {
                 return "http://" + sender + ":" + RemoteService.PORT + path + (x.getRawQuery() == null ? "" : "?" + x.getRawQuery())
                         + (x.getRawFragment() == null ? "" : "#" + x.getRawFragment());
@@ -1255,6 +1257,22 @@ public class WebServer extends NanoHTTPD {
         Response r = newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, Formats.mime(name), o.in, end - start + 1);
         r.addHeader("Accept-Ranges", "bytes");
         r.addHeader("Content-Range", "bytes " + start + "-" + end + "/" + size);
+        return r;
+    }
+
+    /** 📺 The TV reads a site's video through this phone (ZH Browser cast / Send to TV). */
+    private Response relay(IHTTPSession s, String uri) {
+        String host = s.getHeaders().get("host");
+        String self = "http://" + (host == null || host.isEmpty() ? Net.ip() + ":" + RemoteService.PORT : host);
+        BrowserRelay.Answer a = BrowserRelay.fetch(uri, s.getQueryParameterString(), s.getHeaders().get("range"), self);
+        Response.Status st = a.code == 206 ? Response.Status.PARTIAL_CONTENT
+                : a.code == 404 || a.code == 410 ? Response.Status.NOT_FOUND
+                : a.code == 416 ? Response.Status.RANGE_NOT_SATISFIABLE
+                : a.code == 401 || a.code == 403 ? Response.Status.FORBIDDEN
+                : a.code >= 400 ? Response.Status.SERVICE_UNAVAILABLE : Response.Status.OK;
+        Response r = a.length >= 0 ? newFixedLengthResponse(st, a.mime, a.body, a.length) : newChunkedResponse(st, a.mime, a.body);
+        for (Map.Entry<String, String> h : a.headers.entrySet()) r.addHeader(h.getKey(), h.getValue());
+        r.addHeader("Access-Control-Allow-Origin", "*");
         return r;
     }
 

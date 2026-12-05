@@ -177,6 +177,7 @@ public class BrowserSettingsActivity extends Activity {
         toggle(T.t("Restore tabs"), T.t("Open the last tabs again when the browser starts"), "b_restore", true, null);
         toggle(T.t("Background play"), T.t("Keep page audio / video playing with the screen off"), "b_bgplay", true, null);
         toggle("📺 " + T.t("Site Cast buttons → ZH Play TV"), T.t("A website's own Cast button sends the video to your ZH Play TV (applies to new tabs)"), "b_cast", true, null);
+        toggle("📡 " + T.t("Send site videos through this phone"), T.t("For sites the TV can't open by itself (\"cannot play\"): the phone fetches the video like the browser and passes it to the TV. Keep ZH Play open on the phone while watching."), "b_relay", true, null);
         toggle(T.t("Page equalizer"), T.t("Music equalizer on page sound"), "b_eq", true, null);
         toggle(T.t("Pull to refresh"), T.t("Pull down at the top of a page to reload it"), "b_pull", true, null);
         toggle(T.t("Voice search button"), T.t("Microphone in the address bar (opens again to apply)"), "b_mic", true, null);

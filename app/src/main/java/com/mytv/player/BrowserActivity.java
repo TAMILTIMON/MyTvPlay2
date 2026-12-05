@@ -129,6 +129,8 @@ public class BrowserActivity extends AppCompatActivity {
     private View customView;
     private WebChromeClient.CustomViewCallback customCb;
     private final Map<String, String> found = new LinkedHashMap<>();
+    /** url → {Referer, Origin} the page sent for it (the player iframe's, not always the tab's). */
+    private final Map<String, String[]> foundHdr = new java.util.concurrent.ConcurrentHashMap<>();
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean tv;
 
@@ -1226,6 +1228,7 @@ public class BrowserActivity extends AppCompatActivity {
                     if (v == web) main.post(BrowserActivity.this::updateShield);
                     return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
                 }
+                rememberHeaders(u, r);
                 sniff(u, null);
                 return null;
             }
@@ -3334,6 +3337,39 @@ public class BrowserActivity extends AppCompatActivity {
         return Formats.isVideo(url) || Formats.isAudio(url) || e.equals("m3u8") || e.equals("mpd") || e.equals("torrent");
     }
 
+    private void rememberHeaders(String u, WebResourceRequest r) {
+        try {
+            if (!u.startsWith("http")) return;
+            String l = u.toLowerCase(Locale.US);
+            if (!(isPlayable(u, null) || l.contains(".m3u8") || l.contains(".mpd") || l.contains("mime=video"))) return;
+            Map<String, String> h = r.getRequestHeaders();
+            if (h == null) return;
+            String ref = null, org = null;
+            for (Map.Entry<String, String> e : h.entrySet()) {
+                if ("referer".equalsIgnoreCase(e.getKey())) ref = e.getValue();
+                else if ("origin".equalsIgnoreCase(e.getKey())) org = e.getValue();
+            }
+            if (ref == null && org == null) return;
+            if (foundHdr.size() > 200) foundHdr.clear();
+            foundHdr.put(u, new String[]{ref, org});
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * The link the TV should open. Through this phone (BrowserRelay) when that's on: the site gets
+     * the browser's own Referer, Origin and cookies, which many streaming sites insist on.
+     */
+    private String tvLink(String url, String referer) {
+        if (url == null || !url.startsWith("http") || Formats.isTorrent(url)) return url;
+        String[] h = foundHdr.get(url);
+        String ref = h != null && h[0] != null ? h[0] : referer != null && referer.startsWith("http") ? referer : (web == null ? null : web.getUrl());
+        if (!BrowserRelay.enabled()) return withHeaders(url, ref);
+        RemoteService.start(this);                                   // the phone's server the TV reads from
+        String ua = web == null ? Net.UA : web.getSettings().getUserAgentString();
+        return BrowserRelay.wrap(url, ref, h != null ? h[1] : null, ua);
+    }
+
     private void sniff(String url, String mime) {
         if (!url.startsWith("http")) return;
         String l = url.toLowerCase(Locale.US);
@@ -3454,7 +3490,7 @@ public class BrowserActivity extends AppCompatActivity {
 
             @Override
             public String withHeaders(String url, String referer) {
-                return BrowserActivity.this.withHeaders(url, referer);
+                return tvLink(url, referer);                         // through this phone when that's on
             }
 
             @Override
@@ -3485,6 +3521,8 @@ public class BrowserActivity extends AppCompatActivity {
 
     private String withHeaders(String u, String referer) {
         if (u == null || !u.startsWith("http")) return u;
+        String[] fh = foundHdr.get(u);
+        if (fh != null && fh[0] != null) referer = fh[0];
         if (referer == null || !referer.startsWith("http")) return withHeaders(u);
         String ua = web.getSettings().getUserAgentString();
         return u + "|Referer=" + Uri.encode(referer) + "&User-Agent=" + Uri.encode(ua);
@@ -3538,9 +3576,13 @@ public class BrowserActivity extends AppCompatActivity {
         final String tvIp = Store.getStr("last_tv", "");
         if (!tv && !tvIp.isEmpty()) {
             labels.add(T.t("📺 Send to TV"));
-            acts.add(() -> sendToTv(tvIp, withHeaders(url), t, "now"));
+            acts.add(() -> sendToTv(tvIp, tvLink(url, null), t, "now"));
             labels.add(T.t("+ Add to TV queue"));
-            acts.add(() -> sendToTv(tvIp, withHeaders(url), t, "queue"));
+            acts.add(() -> sendToTv(tvIp, tvLink(url, null), t, "queue"));
+            if (BrowserRelay.enabled() && url.startsWith("http") && !Formats.isTorrent(url)) {
+                labels.add("📺 " + T.t("Send to TV — direct (the phone can sleep)"));
+                acts.add(() -> sendToTv(tvIp, withHeaders(url, null), t, "now"));
+            }
         }
         if (Remote.player != null) {
             labels.add(T.t("+ Add to queue"));

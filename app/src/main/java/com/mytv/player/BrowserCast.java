@@ -37,7 +37,7 @@ final class BrowserCast {
         /** The best stream found on this page (main thread), or null. */
         String bestStream();
 
-        /** URL plus |Referer=…&User-Agent=… so the TV can open it like the page does (main thread). */
+        /** The link the TV opens: through this phone, or URL plus |Referer=…&User-Agent=… (main thread). */
         String withHeaders(String url, String referer);
 
         boolean isTv();
