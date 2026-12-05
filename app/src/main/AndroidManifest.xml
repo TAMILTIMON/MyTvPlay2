@@ -683,6 +683,15 @@
         </service>
 
         <service
+            android:name=".AiHelperService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Recognises pictures for the user's own TV on the local network (LED strip scene AI helper)" />
+        </service>
+
+        <service
             android:name=".MediaWatch"
             android:exported="true"
             android:label="ZH Play remote"

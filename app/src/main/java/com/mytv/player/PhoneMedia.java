@@ -97,6 +97,11 @@ public final class PhoneMedia {
     };
     private static final Map<String, Boolean> NONE = new HashMap<>();
 
+    /** Frees the album-art cache (memory saving on 1 GB TVs). */
+    public static void trim() {
+        ART.evictAll();
+    }
+
     /** A card standing for a group of songs (cover = its first song). */
     public static M group(String key, String title, List<M> songs) {
         M g = new M();

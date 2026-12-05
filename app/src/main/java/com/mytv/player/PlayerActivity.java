@@ -156,6 +156,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         Remote.player = this;
         VideoEnhance.newSession();
+        if (DeviceProfile.ramGb(this) <= 1) freeMemory();           // 1 GB TV: give the movie as much memory as possible
         startSession();
         handleIntent(getIntent());
     }
@@ -997,6 +998,29 @@ public class PlayerActivity extends AppCompatActivity {
             enhLostPrev = lost;
             enhShownPrev = shown;
         } catch (Throwable ignored) {
+        }
+    }
+
+    /** Frees what other screens keep in memory (pictures, album art) — for the movie. */
+    private void freeMemory() {
+        try {
+            ImageLoader.trim();
+            PhoneMedia.trim();
+        } catch (Throwable ignored) {
+        }
+        System.gc();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW && level < TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_MODERATE) {
+            freeMemory();                                            // Android is short of memory: the movie first
+            LedAi.memoryLow();
+            if (enhBmp != null) {
+                enhBmp.recycle();
+                enhBmp = null;
+            }
         }
     }
 
@@ -2328,8 +2352,10 @@ public class PlayerActivity extends AppCompatActivity {
                     break;
                 case MediaPlayer.Event.Buffering:
                     float b = e.getBuffering();
-                    if (b < 100f) showLoading(T.t("Buffering ") + (int) b + "%");
-                    else hideLoading();
+                    if (b < 100f) {
+                        showLoading(T.t("Buffering ") + (int) b + "%");
+                        LedAi.hold(2500);                                    // the LED AI rests while the video loads
+                    } else hideLoading();
                     break;
                 case MediaPlayer.Event.Vout:
                     applyAspect();

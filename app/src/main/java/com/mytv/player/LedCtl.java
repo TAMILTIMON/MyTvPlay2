@@ -57,6 +57,9 @@ abstract class LedCtl {
     /** The genre the AI expects ("Sci-fi + Thriller (found…)"). */
     abstract String genreLabel();
 
+    /** Phones may do the TV's AI work. */
+    abstract boolean aiPhones();
+
     /** Camera zoom 100…400 % and the TV's 4 corners ("" = not drawn). */
     abstract int camZoom();
 
@@ -224,6 +227,10 @@ abstract class LedCtl {
 
         String genreLabel() {
             return LedGenre.label();
+        }
+
+        boolean aiPhones() {
+            return AiHub.allowed();
         }
 
         int camZoom() {
@@ -609,6 +616,10 @@ abstract class LedCtl {
             return L.optString("genre", "");
         }
 
+        boolean aiPhones() {
+            return L.optBoolean("aiPhones", true);
+        }
+
         int camZoom() {
             return L.optInt("camZoom", 100);
         }
@@ -823,6 +834,7 @@ abstract class LedCtl {
             JSON_KEYS.put("led_ai_mode", "aiMode");
             JSON_KEYS.put("led_mood_pick2", "mood2");
             JSON_KEYS.put("led_genre_net", "genreNet");
+            JSON_KEYS.put("led_ai_phones", "aiPhones");
             JSON_KEYS.put("led_cam_zoom", "camZoom");
             JSON_KEYS.put("led_cam_quad", "camQuad");
             JSON_KEYS.put("led_scene_speed", "sceneSpeed");

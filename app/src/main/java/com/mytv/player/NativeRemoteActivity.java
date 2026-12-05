@@ -1971,6 +1971,38 @@ public class NativeRemoteActivity extends AppCompatActivity {
         er.addView(presetBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
         e.addView(er);
         full(e, btn(T.t("Pro equalizer (like Music) — open on the TV"), false, v -> cmd("proeq", "")));
+        {                                                           // 📱 this phone does the TV's AI work
+            LinearLayout ah = card(p, "📱 " + T.t("Use this phone for the TV's AI"));
+            final TextView info = label(ah, "");
+            info.setText(T.t("The LED strip's AI runs on this phone instead of the TV: the TV keeps its memory for the movie, and scenes are recognised faster. More phones = faster. Home Wi-Fi only; nothing leaves the house."));
+            final Button sw = btn("", true, null);
+            final TextView st = label(ah, "");
+            final Runnable show = new Runnable() {
+                @Override
+                public void run() {
+                    boolean on = AiHelperService.on();
+                    sw.setText(on ? "✅ " + T.t("This phone helps the TV — tap to stop") : T.t("Start helping the TV's AI"));
+                    JSONObject hub = S.optJSONObject("aihub");
+                    int n = hub == null || hub.optJSONArray("phones") == null ? 0 : hub.optJSONArray("phones").length();
+                    String s2 = on ? AiHelperService.status() : "";
+                    if (hub != null && !hub.optBoolean("allowed", true)) s2 = T.t("Phone help is switched off on the TV (LED strip → AI card → Phones help)");
+                    st.setText((s2.isEmpty() ? "" : s2 + "\n") + T.t("Phones helping the TV now") + ": " + n);
+                    if (!isFinishing()) main.postDelayed(this, 2000);
+                }
+            };
+            sw.setOnClickListener(v -> {
+                boolean turnOn = !AiHelperService.on();
+                if (turnOn && (ip == null || ip.isEmpty())) {
+                    toast(T.t("Connect to the TV first"));
+                    return;
+                }
+                AiHelperService.set(this, turnOn, ip);
+                main.removeCallbacks(show);
+                main.post(show);
+            });
+            full(ah, sw);
+            main.post(show);
+        }
         {                                                           // ✨ Movie enhancer + 📺 TV profile (fits the app to the TV)
             LinearLayout en = card(p, "✨ " + T.t("Movie enhancer & TV profile"));
             full(en, btn(T.t("Movie enhancer: on / off"), true, v -> {

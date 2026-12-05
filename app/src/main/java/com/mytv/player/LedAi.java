@@ -103,6 +103,11 @@ final class LedAi {
 
     /** Time between looks: by the TV's memory, never faster than the model allows; calm genres look less often. */
     static int interval() {
+        long now = System.currentTimeMillis();
+        int phones = AiHub.count(now);
+        if (phones > 0) {                                                       // 📱 phones do the work: as fast as they manage
+            return Math.round(Math.max(350, Math.min(2500, AiHub.avgMs(now) * 1.2f / phones)) * LedGenre.pace());
+        }
         int base = app != null ? DeviceProfile.aiTierMs(app) : tierMs > 0 ? tierMs : 1200;   // follows a changed TV profile
         int ms = Math.max(base, Math.min(3000, inferMs * 2));
         return Math.round(ms * LedGenre.pace());
@@ -110,6 +115,10 @@ final class LedAi {
 
     /** Should the next frame be given to the engine? (cheap check, before making a bigger copy of the picture) */
     static boolean due(long now) {
+        if (AiHub.active(now)) {                                                // 📱 phones: one picture waiting per phone at most
+            return enabled() && now >= pausedUntil && now - lastStart >= interval() && now - LedScenes.lastCut() >= 600
+                    && AiHub.pending() < AiHub.count(now);
+        }
         if (!enabled() || broken || busy || now < pausedUntil || now - lastStart < interval()) return false;
         if (now - LedScenes.lastCut() < 600) return false;                    // just after a cut: wait for the new shot
         if (now - lastMemCheck > 5000 && app != null) {                         // ask Android every few seconds
@@ -134,7 +143,12 @@ final class LedAi {
 
     /** The engine has a recent answer. */
     static boolean fresh(long now) {
-        return enabled() && !broken && now >= pausedUntil && now - lastDone < Math.max(4000, interval() * 3L);
+        return enabled() && (!broken || AiHub.active(now)) && now >= pausedUntil && now - lastDone < Math.max(4000, interval() * 3L);
+    }
+
+    /** A moment's rest (buffering, a seek): no pictures for the AI. */
+    static void hold(long ms) {
+        pausedUntil = Math.max(pausedUntil, System.currentTimeMillis() + ms);
     }
 
     static boolean indoor(long now) {
@@ -177,6 +191,15 @@ final class LedAi {
     /** A picture from the movie (best: the engine's own buffer). Returns at once; the answer comes a little later. */
     static void look(Bitmap b) {
         if (b == null || !due(System.currentTimeMillis())) return;
+        long nowP = System.currentTimeMillis();
+        if (AiHub.active(nowP)) {                                               // 📱 a phone recognises it — no model on the TV
+            lastStart = nowP;
+            try {
+                AiHub.offer(b);
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
         try {
             if (labeler == null) {
                 labeler = ImageLabeling.getClient(new ImageLabelerOptions.Builder().setConfidenceThreshold(0.35f).build());
@@ -196,7 +219,13 @@ final class LedAi {
                         long t1 = System.currentTimeMillis();
                         inferMs = (int) Math.max(50, Math.min(3000, inferMs * 0.7f + (t1 - t0) * 0.3f));
                         try {
-                            decide(labels, t1);
+                            String[] tx = new String[labels.size()];
+                            float[] cf = new float[labels.size()];
+                            for (int i = 0; i < tx.length; i++) {
+                                tx[i] = labels.get(i).getText();
+                                cf[i] = labels.get(i).getConfidence();
+                            }
+                            decide(tx, cf, t1);
                         } catch (Throwable ignored) {
                         }
                         lastDone = t1;
@@ -282,18 +311,29 @@ final class LedAi {
 
     private static final int KEEP = -100;                             // a look that says nothing (face close-up)
 
-    private static void decide(List<ImageLabel> labels, long now) {
+    /** 📱 What a helping phone saw (AiHub). */
+    static void fromPhones(String[] texts, float[] confs, int ms) {
+        long now = System.currentTimeMillis();
+        if (ms > 0) inferMs = ms;
+        synchronized (LedAi.class) {
+            decide(texts, confs, now);
+        }
+        lastDone = now;
+    }
+
+    private static void decide(String[] texts, float[] confs, long now) {
         float[] score = new float[32];
         float room = 0, person = 0, out = 0, any = 0;
         StringBuilder top = new StringBuilder();
         int shown = 0;
-        for (ImageLabel l : labels) {
-            String t = l.getText() == null ? "" : l.getText().toLowerCase(Locale.ROOT).trim();
-            float c = l.getConfidence();
+        for (int li = 0; li < texts.length; li++) {
+            String raw = texts[li] == null ? "" : texts[li];
+            String t = raw.toLowerCase(Locale.ROOT).trim();
+            float c = confs[li];
             any = Math.max(any, c);
             if (shown < 4 && c >= 0.45f) {
                 if (top.length() > 0) top.append(", ");
-                top.append(l.getText()).append(' ').append(Math.round(c * 100)).append('%');
+                top.append(raw).append(' ').append(Math.round(c * 100)).append('%');
                 shown++;
             }
             for (Object[] g : GROUPS) {

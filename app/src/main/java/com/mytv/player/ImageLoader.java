@@ -21,6 +21,11 @@ public final class ImageLoader {
     };
     private static final ExecutorService EX = Executors.newFixedThreadPool(4);
 
+    /** Frees the picture cache (a movie starts on a 1 GB TV, or Android is short of memory). */
+    public static void trim() {
+        CACHE.evictAll();
+    }
+
     public static void load(final ImageView iv, final String url) {
         iv.setTag(url);
         Bitmap b = url == null || url.isEmpty() ? null : CACHE.get(url);

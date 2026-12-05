@@ -696,6 +696,13 @@ public class WebServer extends NanoHTTPD {
                     return json(cr.toString());
                 }
 
+                case "/aijob":                                 // 📱 a phone helping the TV's AI asks for a picture
+                    return json(AiHub.take(val(p, "id"), val(p, "name"), parseLongSafe(val(p, "wait"), 1500)).toString());
+
+                case "/airesult":                              // 📱 …and says what it saw
+                    AiHub.result(val(p, "id"), parseLongSafe(val(p, "job"), 0), (int) parseLongSafe(val(p, "ms"), 0), val(p, "labels"));
+                    return json("{\"ok\":true}");
+
                 case "/led":                                   // 💡 just the LED strip state (the phone's LED screen)
                     return json(LedSync.stateJson("1".equals(val(p, "pic")), "1".equals(val(p, "cam"))).toString());
 
@@ -1284,6 +1291,7 @@ public class WebServer extends NanoHTTPD {
         o.put("voice", !VoiceMsg.off());            // 🎙 voice messages allowed on this TV
         o.put("led", LedSync.stateJson());          // 💡 LED strip panel on the phone
         o.put("enh", VideoEnhance.json(ctx));       // ✨ movie enhancer + TV profile
+        o.put("aihub", AiHub.json());               // 📱 phones helping the TV's AI
         boolean tvDark = !"light".equals(Store.getStr("theme", "dark"));
         int[] pc = Palette.resolve(tvDark);
         o.put("pal", new JSONObject().put("i", Palette.index()).put("custom", Palette.hasCustom()).put("dark", tvDark)
@@ -1369,6 +1377,14 @@ public class WebServer extends NanoHTTPD {
     private static byte[] readFile(File f) throws Exception {
         try (InputStream in = new FileInputStream(f)) {
             return readStream(in);
+        }
+    }
+
+    private static long parseLongSafe(String v, long def) {
+        try {
+            return v == null || v.isEmpty() ? def : Long.parseLong(v.trim());
+        } catch (NumberFormatException e) {
+            return def;
         }
     }
 

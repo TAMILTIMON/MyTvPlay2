@@ -522,7 +522,9 @@ final class LedSync {
     /** For the screen: what the AI engine sees and how fast it is. */
     static String aiStatus() {
         if (!LedAi.enabled()) return T.t("Off — the colour rules guess the scenes");
-        if (LedAi.broken()) return T.t("Couldn't start on this device — the colour rules are used");
+        long nowA = System.currentTimeMillis();
+        String phones = AiHub.label(nowA);
+        if (LedAi.broken() && phones.isEmpty()) return T.t("Couldn't start on this device — the colour rules are used");
         if (!aiOnly() && (!scenesOn() || !cinematic())) return T.t("Waiting — needs Movie effects (Cinematic) on");
         if (aiMode() == AI_CAM && !LedCamera.active() && !LedCapture.active() && !playerShown)
             return T.t("AI with Cam: waiting for the camera (switch Camera on)");
@@ -532,7 +534,8 @@ final class LedSync {
         if (!LedAi.fresh(now)) return T.t("Ready — start a movie (or Screen follow)");
         int sc = LedAi.scene(now);
         String what = sc != LedScenes.NONE ? LedScenes.name(sc) : LedAi.indoor(now) ? T.t("people / room — no scene light") : T.t("nothing special");
-        return T.t("Sees") + ": " + what + "  ·  " + T.t("every") + " " + String.format(java.util.Locale.US, "%.1f s", LedAi.interval() / 1000f)
+        return (phones.isEmpty() ? T.t("AI on this TV") : "📱 " + T.t("AI on") + " " + phones) + "\n"
+                + T.t("Sees") + ": " + what + "  ·  " + T.t("every") + " " + String.format(java.util.Locale.US, "%.1f s", LedAi.interval() / 1000f)
                 + (LedAi.seen().isEmpty() ? "" : "\n" + LedAi.seen()) + "\n" + T.t("Genre") + ": " + LedGenre.label();
     }
 
@@ -908,6 +911,7 @@ final class LedSync {
             o.put("mood2", moodPick2());
             o.put("genreNet", LedGenre.netOn());
             o.put("genre", LedGenre.label());
+            o.put("aiPhones", AiHub.allowed());
             o.put("camZoom", LedCamera.zoom());
             o.put("camQuad", Store.getStr("led_cam_quad", ""));
             if (camView) {                                       // the phone's corner editor is open
@@ -1031,7 +1035,7 @@ final class LedSync {
                     return "";
                 }
                 boolean isBool = k.startsWith("led_sc_") || k.equals("led_scenes") || k.equals("led_motion") || k.equals("led_ai")
-                        || k.equals("led_genre_net")
+                        || k.equals("led_genre_net") || k.equals("led_ai_phones")
                         || k.equals("led_screen") || k.equals("led_camera");
                 if (isBool) {
                     Store.putBool(k, "1".equals(val));

@@ -854,6 +854,14 @@ public class LedActivity extends Activity {
             t.setTag("ai_mode" + id);
             l.add(t);
         }
+        final boolean ph = C.aiPhones();
+        LinearLayout pt = tile("smartphone", T.t("Phones help"), null, ph, false, v -> {   // 📱 phones do the AI work
+            C.set("led_ai_phones", !ph);
+            if (!ph) UiKit.makeToast(this, T.t("On each phone: ZH Play remote → \"Use this phone for the TV's AI\""), Toast.LENGTH_LONG).show();
+            drawAi();
+        });
+        pt.setTag("ai_phones");
+        l.add(pt);
         aiBox.addView(grid(l, 0));
         if (focusTag != null) {
             View again = aiBox.findViewWithTag(focusTag);
