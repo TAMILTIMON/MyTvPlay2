@@ -70,6 +70,12 @@ abstract class LedCtl {
 
     abstract boolean motionOn();
 
+    /** Screen follow steps aside for protected videos (YouTube…). */
+    abstract boolean yieldOn();
+
+    /** …and has paused for one right now. */
+    abstract boolean screenPaused();
+
     abstract int moodPick();
 
     abstract String moodLabel();
@@ -261,6 +267,14 @@ abstract class LedCtl {
 
         boolean motionOn() {
             return LedSync.motionOn();
+        }
+
+        boolean yieldOn() {
+            return LedSync.yieldOn();
+        }
+
+        boolean screenPaused() {
+            return LedCapture.paused();
         }
 
         int moodPick() {
@@ -651,6 +665,14 @@ abstract class LedCtl {
             return L.optBoolean("motion");
         }
 
+        boolean yieldOn() {
+            return L.optBoolean("yield", true);
+        }
+
+        boolean screenPaused() {
+            return L.optBoolean("screenPaused");
+        }
+
         int moodPick() {
             return L.optInt("mood", LedMood.AUTO);
         }
@@ -848,6 +870,7 @@ abstract class LedCtl {
             JSON_KEYS.put("led_fx_ms", "fxMs");
             JSON_KEYS.put("led_fx_try", "fxTry");
             JSON_KEYS.put("led_screen", "screenWanted");
+            JSON_KEYS.put("led_yield", "yield");
             JSON_KEYS.put("led_area", "area");
             JSON_KEYS.put("led_style", "style");
             JSON_KEYS.put("led_order", "order");

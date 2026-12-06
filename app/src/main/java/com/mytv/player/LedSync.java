@@ -204,6 +204,16 @@ final class LedSync {
         holdUntil = System.currentTimeMillis() + ms;
     }
 
+    /** Screen follow steps aside while a protected video (YouTube, Netflix…) plays, so it isn't blacked out. */
+    static boolean yieldOn() {
+        return Store.getBool("led_yield", true);
+    }
+
+    /** ZH Play's own player is on the screen. */
+    static boolean playerOnScreen() {
+        return playerShown;
+    }
+
     static boolean movieOn() {
         return MOVIE.equals(mode()) || BOTH.equals(mode());
     }
@@ -303,6 +313,8 @@ final class LedSync {
     private static volatile boolean playerShown, playerUsable;
     private static volatile long lastPlayerGood;
     private static volatile long lastScreenGood;
+    /** Screen follow is getting pictures, but they are (almost) all black: the app on screen hides its video. */
+    private static volatile long lastScreenBlack;
     static volatile int[] seen, seenArea;                       // the last picture used + where the movie is (preview)
     static volatile int seenW, seenH;
     private static boolean holding;
@@ -335,6 +347,15 @@ final class LedSync {
         boolean screen = !playerUsable && (LedCapture.active() || camera) && movieRgb != null;   // protected video (black): keep the last colour
         boolean movie = movieOn() && (playerUsable || screen);
         boolean blind = movieOn() && playerShown && !playerUsable && !screen;
+        // screen follow sees only black (+ maybe buttons / subtitles) for 5 s and nothing else sees the video:
+        // a soft glow instead of a dark strip, and say why
+        boolean yielded = LedCapture.active() && LedCapture.paused();
+        boolean screenBlind = movieOn() && !playerUsable && !camera && LedCapture.active() && !yielded
+                && now - lastScreenBlack < 3000 && now - lastScreenGood > 5000;
+        if (screenBlind || (yielded && movieOn() && !playerUsable && !camera)) {
+            movie = false;
+            blind = true;                                        // a soft glow (the sound still moves it, if that's on)
+        }
         if (playerShown && (movieOn() || motionOn()) && now - lastSample > 120) {
             lastSample = now;
             if (boostActive(now)) boostSample(now);             // 🚀 phone boost: the phone's pictures, timed to the TV
@@ -458,6 +479,8 @@ final class LedSync {
             lastSent = now;
         }
         status = !LedStrip.connected() ? T.t("Waiting for the LED strip…")
+                : yielded ? T.t("Screen follow paused so the protected video (YouTube, Netflix…) can show — it comes back when the video stops. Camera / AI with Cam can follow it meanwhile")
+                : screenBlind ? T.t("Screen follow sees only black — the app on screen (YouTube, Netflix…) draws its video where screen capture can't see it on this TV. Turn on Camera or AI with Cam so the lights see the picture")
                 : blind ? T.t("This TV hides ZH Play's video picture from apps — turn on Camera (or Screen follow) so the lights see it")
                 : movie ? (camera ? T.t("Following the camera") : screen ? T.t("Following the screen") : T.t("Following the movie"))
                         + (soundOn() ? " + " + T.t("sound") : "") + (motionOn() ? " + " + T.t("moving light") : "")
@@ -653,7 +676,7 @@ final class LedSync {
 
     /** A big screen-follow frame for the AI engine (only when ZH Play's own player isn't the picture source). */
     static void aiScreen(int[] px, int w, int h) {
-        if (playerUsable || !aiWanted() || !hasPicture(px)) return;
+        if (playerUsable || !aiWanted() || !hasPicture(px) || !screenHasVideo(px)) return;   // only buttons on black: nothing to learn
         LedAi.look(px, w, h);
     }
 
@@ -664,6 +687,16 @@ final class LedSync {
         long now = System.currentTimeMillis();
         if (hasPicture(px)) lastPlayerGood = now;               // (a hidden video layer gives only pure black)
         use(px, w, hh, now, true);                              // as in the first version: every frame counts
+    }
+
+    /**
+     * A screen copy where the video is drawn on a hidden layer is black except the app's buttons,
+     * progress bar or subtitles. A real (even dark) scene lights up much more of the picture. Pure Java.
+     */
+    static boolean screenHasVideo(int[] px) {
+        int lit = 0;
+        for (int p : px) if (((p >> 16) & 255) > 14 || ((p >> 8) & 255) > 14 || (p & 255) > 14) lit++;
+        return lit > px.length * 6 / 100;
     }
 
     /** Anything visible at all (a copy of a hidden video layer comes back completely black). Pure Java. */
@@ -700,8 +733,16 @@ final class LedSync {
         outside(px, w, hh, now);
     }
 
+    /** A screen-follow picture that is completely black (LedCapture). */
+    static void screenBlack(long now) {
+        lastScreenBlack = now;
+    }
+
     static void screenFrame(int[] px, int w, int hh, long now) {
-        if (!hasPicture(px)) return;                            // black (protected / hidden video): the camera may help
+        if (!hasPicture(px) || !screenHasVideo(px)) {          // black (protected / hidden video): the camera may help
+            lastScreenBlack = now;
+            return;
+        }
         lastScreenGood = now;
         outside(px, w, hh, now);
     }
@@ -1019,6 +1060,8 @@ final class LedSync {
             o.put("moodStr", moodStrength());
             o.put("scenes", scenesOn());
             o.put("motion", motionOn());
+            o.put("yield", yieldOn());
+            o.put("screenPaused", LedCapture.paused());
             o.put("fx", fxRight() > 0 || fxLeft() > 0);
             o.put("camera", LedCamera.wanted());
             o.put("cameraOn", LedCamera.active());
@@ -1130,7 +1173,7 @@ final class LedSync {
                 }
                 boolean isBool = k.startsWith("led_sc_") || k.equals("led_scenes") || k.equals("led_motion") || k.equals("led_ai")
                         || k.equals("led_genre_net") || k.equals("led_ai_phones")
-                        || k.equals("led_screen") || k.equals("led_camera");
+                        || k.equals("led_screen") || k.equals("led_camera") || k.equals("led_yield");
                 if (isBool) {
                     Store.putBool(k, "1".equals(val));
                     if (k.equals("led_screen") && !"1".equals(val)) main(LedCapture::stop);

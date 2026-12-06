@@ -913,6 +913,16 @@ public class LedActivity extends Activity {
                 scr, false, v -> toggleScreen());
         a.setTag("sw_screen");
         l.add(a);
+        final boolean yo = C.yieldOn();
+        LinearLayout ay = tile("shield", T.t("Protected videos"), !yo ? T.t("Off")
+                        : C.screenPaused() ? T.t("Paused for the video") : T.t("Screen follow steps aside"), yo, false, v -> {
+            C.set("led_yield", !C.yieldOn());
+            UiKit.makeToast(this, C.yieldOn() ? T.t("Screen follow will pause while YouTube / Netflix play, so their video isn't blacked out")
+                    : T.t("Screen follow stays on all the time (YouTube may show black)"), Toast.LENGTH_LONG).show();
+            redraw();
+        });
+        ay.setTag("sw_yield");
+        l.add(ay);
         final boolean ao = C.aiOnly();
         LinearLayout b = tile("move", T.t("Moving light"), ao ? T.t("Off · AI only") : null, C.motionOn(), false, v -> {
             if (!blockedByAi()) toggleMotion();
