@@ -67,7 +67,7 @@ final class TorrentPeek {
         waitDlg.setOnDismissListener(d -> cancelled[0] = true);
         waitDlg.show();
         new Thread(() -> {
-            String err = null, name = "", magnetLink = link;
+            String err = null, name = "", magnetLink = link, here = link;
             List<FileRow> rows = new ArrayList<>();
             try {
                 if (magnet) {
@@ -80,11 +80,21 @@ final class TorrentPeek {
                         rows.add(r);
                     }
                     name = dn(link);
-                } else {                                         // .torrent link: read it here (no peers needed)
-                    byte[] data = Net.fetch(link, 8 * 1024 * 1024).data;
+                } else {                                         // .torrent link / saved file: read it here (no peers needed)
+                    byte[] data;
+                    if (link.startsWith("/")) data = readFile(new java.io.File(link));
+                    else data = Net.fetch(link, 8 * 1024 * 1024).data;
                     TorrentMeta m = TorrentMeta.parse(data);
                     name = m.name;
-                    magnetLink = m.magnet();                     // the TV and Seedr take the magnet
+                    magnetLink = m.magnet();                     // the TV takes the magnet (it can't read this phone's files)
+                    if (link.startsWith("/")) here = link;
+                    else {                                       // keep a copy: playing on this phone needs no peers for the info
+                        java.io.File f = new java.io.File(a.getCacheDir(), "peek_" + m.hash + ".torrent");
+                        try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) {
+                            o.write(data);
+                        }
+                        here = f.getAbsolutePath();
+                    }
                     for (int i = 0; i < m.paths.size(); i++) {
                         FileRow r = new FileRow();
                         r.index = m.indexes.get(i);
@@ -111,7 +121,7 @@ final class TorrentPeek {
                 } catch (Exception ignored) {
                 }
             }
-            final String fErr = err, fName = name, fMagnet = magnetLink;
+            final String fErr = err, fName = name, fMagnet = magnetLink, fHere = here;
             final long fFree = free, fTotal = total;
             main.post(() -> {
                 if (cancelled[0] || a.isFinishing()) return;
@@ -125,13 +135,14 @@ final class TorrentPeek {
                             .setPositiveButton(T.t("OK"), null).show();
                     return;
                 }
-                list(a, host, fMagnet, fName, rows, fFree, fTotal);
+                list(a, host, fHere, fMagnet, fName, rows, fFree, fTotal);
             });
         }, "torrent-peek").start();
     }
 
-    private static void list(final Activity a, final Host host, final String link, String name, final List<FileRow> rows,
-                             final long free, final long seedrTotal) {
+    /** link: what this device opens (a saved .torrent when there is one); tvLink: the magnet, for the TV. */
+    private static void list(final Activity a, final Host host, final String link, final String tvLink, String name,
+                             final List<FileRow> rows, final long free, final long seedrTotal) {
         long all = 0;
         for (FileRow r : rows) all += r.size;
         final long sum = all;
@@ -191,7 +202,7 @@ final class TorrentPeek {
             t.setText(r.name + "\n" + SeedrApi.fmtBytes(r.size));
             t.setFocusable(true);
             t.setPadding(Ui.dp(a, 4), Ui.dp(a, 6), 0, Ui.dp(a, 6));
-            t.setOnClickListener(v -> fileMenu(a, host, link, r));
+            t.setOnClickListener(v -> fileMenu(a, host, link, tvLink, r));
             row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             listBox.addView(row);
         }
@@ -211,15 +222,17 @@ final class TorrentPeek {
         UiDialog d = new UiDialog(a);
         d.setTitle("🔍 " + T.t("Look inside")).setView(box)
                 .setPositiveButton(host.hasTv() ? "📺 " + T.t("Play ticked on TV") : "▶ " + T.t("Play ticked"), (x, y) -> {
-                    List<String[]> items = new ArrayList<>();
-                    for (int i = 0; i < rows.size(); i++) if (checks.get(i).isChecked())
+                    List<String[]> items = new ArrayList<>(), tvItems = new ArrayList<>();
+                    for (int i = 0; i < rows.size(); i++) if (checks.get(i).isChecked()) {
                         items.add(new String[]{TorrentEngine.withFile(link, rows.get(i).index), rows.get(i).name});
+                        tvItems.add(new String[]{TorrentEngine.withFile(tvLink, rows.get(i).index), rows.get(i).name});
+                    }
                     if (items.isEmpty()) {
                         UiKit.makeToast(a, T.t("Tick one or more episodes first"), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     if (host.hasTv() && viaPhone.isChecked()) host.playOnTvFromPhone(items);
-                    else if (host.hasTv()) host.playOnTv(items);
+                    else if (host.hasTv()) host.playOnTv(tvItems);
                     else host.playHere(items.get(0)[0], items.get(0)[1]);
                 })
                 .setNeutralButton(fits || free < 0 ? "☁ " + T.t("Add all to Seedr") : T.t("Free up Seedr space"), (x, y) -> {
@@ -229,8 +242,9 @@ final class TorrentPeek {
                 .setNegativeButton(T.t("Close"), null).show();
     }
 
-    private static void fileMenu(final Activity a, final Host host, final String link, final FileRow r) {
+    private static void fileMenu(final Activity a, final Host host, final String link, final String tvLink, final FileRow r) {
         final String uri = TorrentEngine.withFile(link, r.index);
+        final String tvUri = TorrentEngine.withFile(tvLink, r.index);
         final String q = episodeQuery(r.name);
         List<String> labels = new ArrayList<>();
         final List<Runnable> acts = new ArrayList<>();
@@ -240,7 +254,11 @@ final class TorrentPeek {
             labels.add("📱→📺  " + T.t("Play on TV — this phone downloads it"));
             acts.add(() -> host.playOnTvFromPhone(one));
             labels.add("📺  " + T.t("Play on TV — the TV downloads it"));
-            acts.add(() -> host.playOnTv(one));
+            acts.add(() -> {
+                List<String[]> tvOne = new ArrayList<>();
+                tvOne.add(new String[]{tvUri, r.name});
+                host.playOnTv(tvOne);
+            });
         }
         if (r.media) {
             labels.add("▶  " + T.t("Play on this device"));
@@ -281,6 +299,16 @@ final class TorrentPeek {
 
     private static String clean(String s) {
         return s.replaceAll("\\[[^\\]]*\\]", " ").replaceAll("[._]+", " ").replaceAll("\\s+", " ").trim();
+    }
+
+    private static byte[] readFile(java.io.File f) throws Exception {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[16384];
+            int n;
+            while ((n = in.read(b)) > 0) o.write(b, 0, n);
+            return o.toByteArray();
+        }
     }
 
     /** The name in a magnet link (dn=), or "". */

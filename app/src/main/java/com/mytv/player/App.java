@@ -114,6 +114,7 @@ public class App extends Application {
         Broadcast.channel(this);
         Push.init(this);                                         // instant broadcast notifications (if set up)
         LedUsbWatch.start(this);                                 // 📷 USB camera plugged in → notice it, LED camera starts
+        TorrentPlaylist.init(this);                              // ⭐ saved torrents (also in backups)
         TvHome.refresh(this);                                    // ZH Play row on the Android TV home screen
         if (Ui.isTv(this) || !Store.getBool("exited", false)) RemoteService.start(this);
         if (Ui.isTv(this) && !Store.getBool("exited", false)) LedSync.apply(this);   // 💡 LED strip sync, if switched on

@@ -30,6 +30,10 @@ public final class Backup {
         o.put("time", System.currentTimeMillis());
         o.put("playlists", new JSONObject(Store.toJson(Integer.MAX_VALUE)).getJSONArray("playlists"));
         o.put("settings", Store.exportSettings());
+        try {
+            o.put("torrents", TorrentPlaylist.toJson(c));                 // ⭐ saved torrents, .torrent files included
+        } catch (Exception ignored) {
+        }
         return o.toString();
     }
 
@@ -52,7 +56,9 @@ public final class Backup {
                 n++;
             }
             if (o.has("settings")) Store.importSettings(o.getJSONObject("settings"));
-            return "♻ Restored " + n + " playlists and settings";
+            int tn = 0;
+            if (o.has("torrents")) tn = TorrentPlaylist.fromJson(null, o.getJSONArray("torrents"));
+            return "♻ Restored " + n + " playlists and settings" + (tn > 0 ? " + " + tn + " saved torrents" : "");
         } catch (Exception e) {
             return "Restore failed: " + e.getMessage();
         }

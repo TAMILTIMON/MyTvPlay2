@@ -165,6 +165,9 @@ public class SeedrActivity extends Activity {
         names.addView(title);
         names.addView(account);
         row.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(UiKit.darkButton(this, "star", 42, false, v -> TorrentPlaylistActivity.open(this)), new LinearLayout.LayoutParams(dp(42), dp(42)));
+        View gap0 = new View(this);                                       // ⭐ saved torrents (watch later)
+        row.addView(gap0, new LinearLayout.LayoutParams(dp(6), 1));
         row.addView(UiKit.darkButton(this, "plus", 42, true, v -> askMagnet()), new LinearLayout.LayoutParams(dp(42), dp(42)));
         View gap = new View(this);
         row.addView(gap, new LinearLayout.LayoutParams(dp(6), 1));

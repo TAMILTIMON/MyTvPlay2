@@ -2606,6 +2606,7 @@ public class BrowserActivity extends AppCompatActivity {
                 {"§", T.t("This page")},
                 {-5, T.t("Add to Music"), T.t("Music → Links (YouTube plays as audio)"), -1, false},
                 {-6, T.t("Open Seedr"), T.t("Cloud torrent manager"), -1, false},
+                {-7, T.t("Torrent playlist"), T.t("Torrents saved to watch later"), -1, false},
                 {19, T.t("Reload"), null, -1, false},
                 {12, T.t("Find in page"), null, -1, false},
                 {16, T.t("Videos on page"), found.isEmpty() ? null : found.size() + " " + T.t("found"), -1, false},
@@ -2665,6 +2666,13 @@ public class BrowserActivity extends AppCompatActivity {
             }
             int i = (Integer) sct[0];
             if (i == 23 && tv) continue;
+            if (i == -7) {                                              // ⭐ saved torrents
+                list.addView(UiRows.row(this, "list", (String) sct[1], (String) sct[2], -1, false, v -> {
+                    d.dismiss();
+                    TorrentPlaylistActivity.open(this);
+                }));
+                continue;
+            }
             if (i == -6) {                                              // open Seedr manager
                 list.addView(UiRows.row(this, "cloud-download", (String) sct[1], (String) sct[2], -1, false, v -> {
                     d.dismiss();
@@ -3096,8 +3104,13 @@ public class BrowserActivity extends AppCompatActivity {
                 "📋  " + T.t("Copy link"),
                 "📂  " + T.t("Open Seedr"),
                 "🔍  " + T.t("Look inside (files, sizes, fits Seedr?)"),
-                "📱→📺  " + T.t("Play on TV — this phone downloads it (pick episodes)")
+                "📱→📺  " + T.t("Play on TV — this phone downloads it (pick episodes)"),
+                "⭐  " + T.t("Save to Torrent playlist (watch later)")
             }, (d2, w) -> {
+                if (w == 6) {
+                    TorrentPlaylistActivity.save(this, u, web == null ? "" : web.getUrl());
+                    return;
+                }
                 if (w == 0) addToSeedr(u);
                 else if (w == 1) { pendingDl = null; offer(u, null); }
                 else if (w == 2) copy(u);
@@ -3116,8 +3129,13 @@ public class BrowserActivity extends AppCompatActivity {
                         "🔍  " + T.t("Look inside (files, sizes, fits Seedr?)"),
                         "☁  " + T.t("Send to Seedr"),
                         "▶  " + T.t("Play / open here"),
-                        "⬇  " + T.t("Save the .torrent file")
+                        "⬇  " + T.t("Save the .torrent file"),
+                        "⭐  " + T.t("Save to Torrent playlist (watch later)")
                 }, (d, w) -> {
+                    if (w == 4) {
+                        TorrentPlaylistActivity.save(this, url, web.getUrl());
+                        return;
+                    }
                     if (w == 0) peekTorrent(url);
                     else if (w == 1) addToSeedr(url);
                     else if (w == 2) { pendingDl = null; offer(url, null); }

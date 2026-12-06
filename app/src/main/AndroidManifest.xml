@@ -379,6 +379,12 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:label="LED strip" />
+        <!-- ⭐ torrents saved to watch later -->
+        <activity
+            android:name=".TorrentPlaylistActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
         <!-- 📷 a USB camera plugged in: ZH Play notices it (LED camera) even when not running -->
         <activity
             android:name=".UsbCameraActivity"
