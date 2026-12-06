@@ -959,7 +959,9 @@ public class LedActivity extends Activity {
         e.setTag("sw_style");
         l.add(e);
         final boolean camOn = C.cameraWanted();
-        LinearLayout f = tile("camera", T.t("Camera"), C.cameraActive() ? T.t("On") : camOn ? T.t("Waiting") : T.t("Off"), camOn, false, v -> {
+        String camErr = C.cameraError();
+        LinearLayout f = tile("camera", T.t("Camera"), C.cameraActive() ? T.t("On")
+                : camOn ? (camErr.isEmpty() ? T.t("Waiting") : camErr) : T.t("Off"), camOn, false, v -> {
             if (C.remote() || camOn) {
                 C.camera(!camOn);
                 redraw();

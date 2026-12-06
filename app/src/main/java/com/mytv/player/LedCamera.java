@@ -205,6 +205,7 @@ final class LedCamera {
             error = scan(c).isEmpty() ? T.t("No camera found") : T.t("This TV sees the USB camera, but Android can't open it (needs ZH Play's USB camera driver)");
             return;
         }
+        appCtx = c.getApplicationContext();
         try {
             CameraManager cm = (CameraManager) c.getSystemService(Context.CAMERA_SERVICE);
             openedMinW = wantedMinW();
@@ -230,6 +231,7 @@ final class LedCamera {
                                     try {
                                         s.setRepeatingRequest(rb.build(), null, h);
                                         active = true;
+                                        retried = false;
                                         error = "";
                                     } catch (Throwable t) {
                                         fail(t);
@@ -257,6 +259,7 @@ final class LedCamera {
                 public void onError(CameraDevice d, int e) {
                     error = T.t("Camera error") + " " + e;
                     stop();
+                    retrySafe();
                 }
             }, h);
         } catch (Throwable t) {
@@ -267,6 +270,17 @@ final class LedCamera {
     private static void fail(Throwable t) {
         error = T.t("Can't open the camera") + (t != null && t.getMessage() != null ? ": " + t.getMessage() : "");
         stop();
+        retrySafe();
+    }
+
+    /** Opening at a bigger picture size failed: try once more exactly like the first version did. */
+    private static void retrySafe() {
+        if (safeSize || retried || openedMinW <= 160 || appCtx == null) return;
+        safeSize = true;
+        retried = true;
+        new Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (wanted() || LedSync.aiCamWanted()) start(appCtx);
+        }, 700);
     }
 
     static synchronized void stop() {
@@ -293,16 +307,26 @@ final class LedCamera {
     /** The smallest picture size the camera gives (≥ 160 wide) — plenty for colours, light on old TVs. */
     private static Size smallest(CameraCharacteristics ch) {
         StreamConfigurationMap m = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-        Size best = new Size(320, 240);
-        if (m == null) return best;
-        Size[] all = m.getOutputSizes(ImageFormat.YUV_420_888);
-        if (all == null) return best;
+        Size[] all = m == null ? null : m.getOutputSizes(ImageFormat.YUV_420_888);
+        if (all == null || all.length == 0) return new Size(320, 240);
+        Size s = pick(all, wantedMinW());                            // zoom / AI with Cam: a sharper picture
+        if (s == null) s = pick(all, 160);                           // the camera has nothing that big: the first version's size
+        if (s == null) {                                             // only tiny sizes: the biggest of them
+            s = all[0];
+            for (Size x : all) if ((long) x.getWidth() * x.getHeight() > (long) s.getWidth() * s.getHeight()) s = x;
+        }
+        return s;                                                    // always one the camera really offers
+    }
+
+    /** The smallest size at least minW wide, or null. */
+    private static Size pick(Size[] all, int minW) {
+        Size best = null;
         long bestA = Long.MAX_VALUE;
-        for (Size s : all) {
-            long a = (long) s.getWidth() * s.getHeight();
-            if (s.getWidth() >= wantedMinW() && a < bestA) {        // zoom / AI with Cam: a sharper picture
+        for (Size x : all) {
+            long a = (long) x.getWidth() * x.getHeight();
+            if (x.getWidth() >= minW && a < bestA) {
                 bestA = a;
-                best = s;
+                best = x;
             }
         }
         return best;
@@ -335,12 +359,17 @@ final class LedCamera {
 
     /** A sharper camera picture is opened when zoomed in a lot, or when the AI uses the camera. */
     static int wantedMinW() {
+        if (safeSize) return 160;                                // a bigger size failed on this camera: open like the first version
         if (zoom() > 160) return 640;
         if (LedAi.enabled() && LedSync.aiMode() == LedSync.AI_CAM) return 320;
         return 160;
     }
 
     private static volatile int openedMinW = 160;
+    /** After a failed open at a bigger size: the first version's smallest size, until the app restarts. */
+    private static volatile boolean safeSize;
+    private static volatile boolean retried;
+    private static Context appCtx;
 
     /** After a zoom change: the camera re-opens at a bigger size if it needs one. */
     static void zoomChanged(Context c) {
