@@ -254,8 +254,8 @@ public class WebServer extends NanoHTTPD {
 
                 case "/dl": {
                     if (!Formats.looksPlayable(val(p, "url"))) return fail("Paste a magnet or .torrent link");
-                    int[] files = csvInts(val(p, "files"));                // ZH Torrent: chosen files, add paused
-                    return msg(TorrentDownloads.add(ctx, val(p, "url"), files, "1".equals(val(p, "paused"))));
+                    int[] chosen = csvInts(val(p, "files"));               // ZH Torrent: chosen files, add paused
+                    return msg(TorrentDownloads.add(ctx, val(p, "url"), chosen, "1".equals(val(p, "paused"))));
                 }
 
                 case "/dllist":
@@ -296,9 +296,9 @@ public class WebServer extends NanoHTTPD {
                     return msg("Saved");
 
                 case "/dlsetfiles": {
-                    int[] files = csvInts(val(p, "files"));
-                    if (files == null) return fail("Choose at least one file");
-                    TorrentDownloads.setFiles(val(p, "src"), files);
+                    int[] chosen = csvInts(val(p, "files"));
+                    if (chosen == null) return fail("Choose at least one file");
+                    TorrentDownloads.setFiles(val(p, "src"), chosen);
                     return msg("Files updated");
                 }
 
