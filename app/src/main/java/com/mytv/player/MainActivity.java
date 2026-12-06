@@ -532,11 +532,11 @@ public class MainActivity extends AppCompatActivity {
                 rows.add("🎮   " + T.t("Control the whole TV from the phone") + "  (" + T.t("recommended") + ")");
                 actions.add(() -> Perms.openAccessSettings(this));
             }
-            if (!TorrentDownloads.all().isEmpty()) {
+            {                                                   // ⬇ ZH Torrent (the downloads, uTorrent-style)
                 int act = 0;
                 for (TorrentDownloads.Dl d : TorrentDownloads.all()) if (!d.done) act++;
-                rows.add("⬇   " + T.t("Downloads") + "  ·  " + act + " " + T.t("active"));
-                actions.add(this::downloadsDialog);
+                rows.add("⬇   ZH Torrent  ·  " + (act > 0 ? act + " " + T.t("active") : T.t("torrent downloads")));
+                actions.add(() -> TorrentManagerActivity.open(this));
             }
             rows.add("📊   " + T.t("My TV") + "  ·  " + T.t("storage, memory, speed test"));
             actions.add(() -> startActivity(new Intent(this, TvInfoActivity.class)));

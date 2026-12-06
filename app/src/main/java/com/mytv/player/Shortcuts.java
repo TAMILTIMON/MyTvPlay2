@@ -44,6 +44,7 @@ final class Shortcuts {
             new Item("gallery", "ZH Gallery", "Photos & editing", "image", 0xFF6366F1),
             new Item("vpn", "ZH VPN", "WireGuard / Proton free", "lock", 0xFF10B981),
             new Item("seedr", "ZH Seedr", "Cloud videos", "cloud-download", 0xFF3B82F6),
+            new Item("torrent", "ZH Torrent", "Torrent downloads", "download", 0xFF16A34A),
             new Item("remote", "ZH Remote", "Control your TV", "tv", 0xFF8B5CF6),
             new Item("files", "ZH Files", "SD card & USB", "sd-card", 0xFFF59E0B),
             new Item("board", "ZH Whiteboard", "Draw & present", "presentation", 0xFF10B981),
@@ -68,7 +69,7 @@ final class Shortcuts {
 
     /** Features with a named entry of their own in the manifest ("FeatureTask…"). */
     static final java.util.Set<String> TASK_FEATURES = new java.util.HashSet<>(java.util.Arrays.asList(
-            "videos", "music", "gallery", "vpn", "seedr", "remote", "files", "board", "dj", "editor", "library", "eq"));
+            "videos", "music", "gallery", "vpn", "seedr", "torrent", "remote", "files", "board", "dj", "editor", "library", "eq"));
 
     /** Where the app's screens live (com.mytv.player) — the manifest's short names are completed with this. */
     static String codePackage() {
@@ -108,6 +109,9 @@ final class Shortcuts {
                     return;
                 }
                 i = new Intent(a, SeedrActivity.class);
+                break;
+            case "torrent":
+                i = new Intent(a, TorrentManagerActivity.class);
                 break;
             case "remote": {
                 String ip = Store.getStr("last_tv", "");

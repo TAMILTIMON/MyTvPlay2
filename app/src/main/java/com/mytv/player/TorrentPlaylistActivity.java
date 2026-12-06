@@ -239,6 +239,8 @@ public class TorrentPlaylistActivity extends Activity {
                 peek(e);
             });
         }
+        labels.add("⬇  " + T.t("Download with ZH Torrent (choose files)"));
+        acts.add(() -> TorrentManagerActivity.add(this, TorrentPlaylist.localLink(e)));
         labels.add("☁  " + T.t("Send to Seedr") + (e.size > 0 ? "  (" + SeedrApi.fmtBytes(e.size) + ")" : ""));
         acts.add(() -> seedr(e));
         labels.add("▶  " + T.t("Play on this device"));

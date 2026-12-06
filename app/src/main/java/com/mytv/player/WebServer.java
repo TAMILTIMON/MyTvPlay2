@@ -3,12 +3,14 @@ package com.mytv.player;
 import android.content.Context;
 import android.content.Intent;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -250,12 +252,85 @@ public class WebServer extends NanoHTTPD {
                     return msg(command("subfile", f.getAbsolutePath(), ""));
                 }
 
-                case "/dl":
+                case "/dl": {
                     if (!Formats.looksPlayable(val(p, "url"))) return fail("Paste a magnet or .torrent link");
-                    return msg(TorrentDownloads.add(ctx, val(p, "url")));
+                    int[] files = csvInts(val(p, "files"));                // ZH Torrent: chosen files, add paused
+                    return msg(TorrentDownloads.add(ctx, val(p, "url"), files, "1".equals(val(p, "paused"))));
+                }
 
                 case "/dllist":
-                    return json(new JSONObject().put("items", TorrentDownloads.json()).put("night", TorrentDownloads.nightOnly()).toString());
+                    return json(new JSONObject().put("items", TorrentDownloads.json()).put("night", TorrentDownloads.nightOnly())
+                            .put("settings", TorrentDownloads.settingsJson()).toString());
+
+                // ---- ZH Torrent (the phone controls the TV's downloads)
+                case "/dlpause":
+                    TorrentDownloads.pause(val(p, "src"));
+                    return msg("Paused");
+
+                case "/dlresume":
+                    TorrentDownloads.resume(val(p, "src"));
+                    return msg("Resumed");
+
+                case "/dltop":
+                    TorrentDownloads.moveTop(val(p, "src"));
+                    return msg("Moved to the top");
+
+                case "/dlrecheck":
+                    TorrentDownloads.recheck(val(p, "src"));
+                    return msg("Checking the downloaded data…");
+
+                case "/dlpauseall":
+                    TorrentDownloads.pauseAll();
+                    return msg("All paused");
+
+                case "/dlresumeall":
+                    TorrentDownloads.resumeAllPaused();
+                    return msg("All resumed");
+
+                case "/dlclear":
+                    TorrentDownloads.clearFinished();
+                    return msg("Finished ones removed from the list");
+
+                case "/dlset":
+                    TorrentManagerActivity.applySetting(val(p, "k"), val(p, "v"));
+                    return msg("Saved");
+
+                case "/dlsetfiles": {
+                    int[] files = csvInts(val(p, "files"));
+                    if (files == null) return fail("Choose at least one file");
+                    TorrentDownloads.setFiles(val(p, "src"), files);
+                    return msg("Files updated");
+                }
+
+                case "/dlfiles": {
+                    List<Object[]> fl = TorrentDownloads.files(val(p, "src"));
+                    JSONArray fa = new JSONArray();
+                    if (fl != null) for (Object[] f : fl)
+                        fa.put(new JSONObject().put("i", f[0]).put("path", f[1]).put("size", f[2]).put("done", f[3]).put("on", f[4]));
+                    return json(new JSONObject().put("files", fl == null ? null : fa).toString());
+                }
+
+                case "/dlplay": {
+                    String src = val(p, "src");
+                    int idx;
+                    try {
+                        idx = Integer.parseInt(val(p, "i"));
+                    } catch (Exception e) {
+                        return fail("Which file?");
+                    }
+                    String local = TorrentDownloads.filePath(src, idx);
+                    boolean complete = false;
+                    List<Object[]> fl = TorrentDownloads.files(src);
+                    String name = "Video";
+                    if (fl != null) for (Object[] f : fl) if ((Integer) f[0] == idx) {
+                        complete = (Long) f[3] >= (Long) f[2] && local != null && new File(local).length() >= (Long) f[2];
+                        String fp = (String) f[1];
+                        name = fp.substring(fp.lastIndexOf('/') + 1);
+                    }
+                    Store.Item it = new Store.Item(name, complete ? local : TorrentEngine.withFile(src, idx), "");
+                    Remote.play(ctx, Collections.singletonList(it), 0);
+                    return msg("Playing on the TV");
+                }
 
                 case "/dlcancel":
                     TorrentDownloads.cancel(val(p, "src"), "1".equals(val(p, "del")));
@@ -1258,6 +1333,23 @@ public class WebServer extends NanoHTTPD {
         r.addHeader("Accept-Ranges", "bytes");
         r.addHeader("Content-Range", "bytes " + start + "-" + end + "/" + size);
         return r;
+    }
+
+    /** "3,5,7" → {3,5,7}; null when empty. */
+    private static int[] csvInts(String v) {
+        if (v == null || v.trim().isEmpty()) return null;
+        String[] parts = v.split(",");
+        List<Integer> l = new ArrayList<>();
+        for (String x : parts) {
+            try {
+                l.add(Integer.parseInt(x.trim()));
+            } catch (Exception ignored) {
+            }
+        }
+        if (l.isEmpty()) return null;
+        int[] a = new int[l.size()];
+        for (int i = 0; i < a.length; i++) a[i] = l.get(i);
+        return a;
     }
 
     /** 📺 The TV reads a site's video through this phone (ZH Browser cast / Send to TV). */

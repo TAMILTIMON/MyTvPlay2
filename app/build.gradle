@@ -165,7 +165,7 @@ def zhEdgeColor(File f) {
     }
 }
 
-['browser', 'player', 'videos', 'music', 'gallery', 'vpn', 'seedr', 'remote', 'files', 'board', 'dj', 'editor', 'library', 'eq'].each { id ->
+['browser', 'player', 'videos', 'music', 'gallery', 'vpn', 'seedr', 'torrent', 'remote', 'files', 'board', 'dj', 'editor', 'library', 'eq'].each { id ->
     File logo = ['png', 'jpg'].collect { file("src/main/res/drawable-nodpi/zh_widget_${id}.${it}") }.find { it.exists() }
     File v26 = new File(zhIconsDir, 'drawable-anydpi-v26')
     File base = new File(zhIconsDir, 'drawable')

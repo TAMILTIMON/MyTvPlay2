@@ -72,6 +72,10 @@ public class FeatureWidget extends AppWidgetProvider {
         @Override protected String featureId() { return "seedr"; }
     }
 
+    public static class Torrent extends FeatureWidget {
+        @Override protected String featureId() { return "torrent"; }
+    }
+
     public static class Remote extends FeatureWidget {
         @Override protected String featureId() { return "remote"; }
     }

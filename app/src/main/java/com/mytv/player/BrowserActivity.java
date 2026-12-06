@@ -3105,8 +3105,13 @@ public class BrowserActivity extends AppCompatActivity {
                 "📂  " + T.t("Open Seedr"),
                 "🔍  " + T.t("Look inside (files, sizes, fits Seedr?)"),
                 "📱→📺  " + T.t("Play on TV — this phone downloads it (pick episodes)"),
-                "⭐  " + T.t("Save to Torrent playlist (watch later)")
+                "⭐  " + T.t("Save to Torrent playlist (watch later)"),
+                "⬇  " + T.t("Download with ZH Torrent (choose files)")
             }, (d2, w) -> {
+                if (w == 7) {
+                    TorrentManagerActivity.add(this, u);
+                    return;
+                }
                 if (w == 6) {
                     TorrentPlaylistActivity.save(this, u, web == null ? "" : web.getUrl());
                     return;
@@ -3130,8 +3135,13 @@ public class BrowserActivity extends AppCompatActivity {
                         "☁  " + T.t("Send to Seedr"),
                         "▶  " + T.t("Play / open here"),
                         "⬇  " + T.t("Save the .torrent file"),
-                        "⭐  " + T.t("Save to Torrent playlist (watch later)")
+                        "⭐  " + T.t("Save to Torrent playlist (watch later)"),
+                        "⬇  " + T.t("Download with ZH Torrent (choose files)")
                 }, (d, w) -> {
+                    if (w == 5) {
+                        TorrentManagerActivity.add(this, url);
+                        return;
+                    }
                     if (w == 4) {
                         TorrentPlaylistActivity.save(this, url, web.getUrl());
                         return;
@@ -3653,6 +3663,8 @@ public class BrowserActivity extends AppCompatActivity {
         final List<String> labels = new ArrayList<>();
         final List<Runnable> acts = new ArrayList<>();
         if (Formats.isTorrent(url)) {
+            labels.add("⬇ " + T.t("Download with ZH Torrent (choose files)"));
+            acts.add(() -> TorrentManagerActivity.add(this, rawUrl));
             labels.add("⬇ " + T.t("Download for later") + (tv ? "" : " (" + T.t("on the TV") + ")"));
             acts.add(() -> {
                 if (tv) UiKit.makeToast(this, TorrentDownloads.add(this, url), Toast.LENGTH_LONG).show();

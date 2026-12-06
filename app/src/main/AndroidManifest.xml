@@ -270,6 +270,19 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
+            android:name=".FeatureAppTorrent"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/zh_feat_torrent"
+            android:roundIcon="@drawable/zh_feat_torrent"
+            android:label="ZH Torrent"
+            android:targetActivity=".ShortcutLaunchActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
             android:name=".FeatureAppRemote"
             android:enabled="false"
             android:exported="true"
@@ -379,6 +392,12 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:label="LED strip" />
+        <!-- ⬇ ZH Torrent: the torrent manager -->
+        <activity
+            android:name=".TorrentManagerActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
         <!-- ⭐ torrents saved to watch later -->
         <activity
             android:name=".TorrentPlaylistActivity"
@@ -834,6 +853,17 @@
                 android:resource="@xml/widget_feature_info" />
         </receiver>
         <receiver
+            android:name=".FeatureWidget$Torrent"
+            android:exported="true"
+            android:label="ZH Torrent">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_feature_info" />
+        </receiver>
+        <receiver
             android:name=".FeatureWidget$Remote"
             android:exported="true"
             android:label="ZH Remote">
@@ -981,6 +1011,13 @@
             android:roundIcon="@drawable/zh_feat_seedr"
             android:label="ZH Seedr"
             android:targetActivity=".SeedrActivity" />
+        <activity-alias
+            android:name=".FeatureTaskTorrent"
+            android:exported="false"
+            android:icon="@drawable/zh_feat_torrent"
+            android:roundIcon="@drawable/zh_feat_torrent"
+            android:label="ZH Torrent"
+            android:targetActivity=".TorrentManagerActivity" />
         <activity-alias
             android:name=".FeatureTaskRemote"
             android:exported="false"
