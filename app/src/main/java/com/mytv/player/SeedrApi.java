@@ -329,7 +329,12 @@ public final class SeedrApi {
      * No folder_id for the top folder — the REST route 404s on the old "-1".
      */
     public static AddResult addMagnet(String link) throws Exception {
-        link = link.trim();
+        link = TorrentEngine.base(link).trim();                 // (without a "#zhfile=" episode choice)
+        if (!link.startsWith("magnet:")) {
+            // Seedr's app connection only takes magnets: a .torrent link / file becomes its magnet link
+            byte[] data = link.startsWith("http") ? download(link) : readLocal(link);
+            return addTorrent(data);
+        }
         AddResult last = null;
         List<String> tries = link.startsWith("magnet:") ? magnetVariants(link) : Collections.singletonList(link);
         for (String m : tries) {
@@ -339,6 +344,31 @@ public final class SeedrApi {
             if (last.ok || !last.retry) return last;
         }
         return last;
+    }
+
+    /** Add a .torrent file's contents (turned into its magnet link, trackers kept). */
+    public static AddResult addTorrent(byte[] torrent) throws Exception {
+        TorrentMeta m = TorrentMeta.parse(torrent);
+        AddResult r = addMagnet(m.magnet());
+        if (r.title.isEmpty()) r.title = m.name;
+        return r;
+    }
+
+    /** A .torrent saved on the phone (a file path; picked files are read by the screen and use addTorrent). */
+    private static byte[] readLocal(String where) throws Exception {
+        if (!where.startsWith("/") && !where.startsWith("file://"))
+            throw new Exception(T.t("Paste a magnet link or a link to a .torrent file"));
+        java.io.InputStream in = new java.io.FileInputStream(where.startsWith("file://") ? where.substring(7) : where);
+        try (java.io.InputStream i = in) {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] b = new byte[16384];
+            int n;
+            while ((n = i.read(b)) > 0) {
+                bo.write(b, 0, n);
+                if (bo.size() > 8 * 1024 * 1024) throw new Exception(T.t("That file is too big to be a .torrent"));
+            }
+            return bo.toByteArray();
+        }
     }
 
     /** A Bearer-token POST to Seedr's REST API; renews the sign-in once if it expired. */
@@ -638,6 +668,11 @@ public final class SeedrApi {
         c.setReadTimeout(TIMEOUT);
         c.setInstanceFollowRedirects(true);
         c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) ZHPlay");
+        try {                                                   // torrent sites often want the browser's sign-in cookies
+            String ck = android.webkit.CookieManager.getInstance().getCookie(url);
+            if (ck != null && !ck.isEmpty()) c.setRequestProperty("Cookie", ck);
+        } catch (Throwable ignored) {
+        }
         try (InputStream in = c.getInputStream()) {
             ByteArrayOutputStream bo = new ByteArrayOutputStream();
             byte[] b = new byte[16384];

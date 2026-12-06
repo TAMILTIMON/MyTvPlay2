@@ -675,11 +675,62 @@ public class SeedrActivity extends Activity {
                     String m = e.getText().toString().trim();
                     if (!m.isEmpty()) add(m);
                 })
+                .setNeutralButton(T.t("Pick .torrent file"), (d, w) -> pickTorrent())
                 .setNegativeButton(T.t("Cancel"), null).show();
     }
 
+    private static final int PICK_TORRENT = 7311;
+
+    /** A .torrent saved on the phone (Downloads…): Seedr gets its magnet link. */
+    private void pickTorrent() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/x-bittorrent", "application/octet-stream"});
+            startActivityForResult(i, PICK_TORRENT);
+        } catch (Exception e) {
+            toast(T.t("No file picker on this device"));
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != PICK_TORRENT || res != RESULT_OK || data == null || data.getData() == null) return;
+        final android.net.Uri u = data.getData();
+        loading(true);
+        new Thread(() -> {
+            SeedrApi.AddResult r;
+            try (java.io.InputStream in = getContentResolver().openInputStream(u)) {
+                if (in == null) throw new Exception(T.t("Can't open that .torrent file"));
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[16384];
+                int n;
+                while ((n = in.read(b)) > 0) {
+                    bo.write(b, 0, n);
+                    if (bo.size() > 8 * 1024 * 1024) throw new Exception(T.t("That file is too big to be a .torrent"));
+                }
+                r = SeedrApi.addTorrent(bo.toByteArray());
+            } catch (Exception e) {
+                r = new SeedrApi.AddResult();
+                r.msg = "⚠ " + e.getMessage();
+            }
+            final SeedrApi.AddResult fr = r;
+            main.post(() -> {
+                loading(false);
+                if (fr.ok) {
+                    toast(fr.msg);
+                    refreshAccount();
+                    showTab(1);
+                } else {
+                    new UiDialog(this).setTitle("☁ Seedr").setMessage(fr.msg).setPositiveButton(T.t("OK"), null).show();
+                    reload();
+                }
+            });
+        }).start();
+    }
+
     private void add(final String link) {
-        if (!link.startsWith("magnet:") && !link.startsWith("http")) {
+        if (!link.startsWith("magnet:") && !link.startsWith("http") && !link.startsWith("/") && !link.startsWith("file://")) {
             toast(T.t("Paste a magnet link or a link to a .torrent file"));
             return;
         }

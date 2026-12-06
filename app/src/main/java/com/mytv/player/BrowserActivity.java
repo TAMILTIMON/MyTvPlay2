@@ -1405,6 +1405,11 @@ public class BrowserActivity extends AppCompatActivity {
                 offer(url, name);
                 return;
             }
+            if (url.startsWith("http") && ("application/x-bittorrent".equalsIgnoreCase(mime) || name.toLowerCase(Locale.US).endsWith(".torrent"))
+                    && !Formats.isTorrent(url)) {
+                torrentDownloadMenu(url, ua, cd, mime);                // look inside / Seedr / or save the file
+                return;
+            }
             if (!BrowserPrefs.askDownload()) {                    // Browser settings → Ask before downloading: off
                 BrowserDownloads.start(this, url, ua, cd, mime, web.getUrl());
                 return;
@@ -3089,46 +3094,106 @@ public class BrowserActivity extends AppCompatActivity {
                 "☁  " + T.t("Send to Seedr") + (signedIn ? "  ✓" : ""),
                 "▶  " + T.t("Play / open here"),
                 "📋  " + T.t("Copy link"),
-                "📂  " + T.t("Open Seedr")
+                "📂  " + T.t("Open Seedr"),
+                "🔍  " + T.t("Look inside (files, sizes, fits Seedr?)")
             }, (d2, w) -> {
-                if (w == 0) {
-                    if (!signedIn) {                 // sign in once in the Seedr screen; the link is added right after
-                        SeedrActivity.open(this, u);
-                        return;
-                    }
-                    UiKit.makeToast(this, "☁ " + T.t("Sending to Seedr…"), Toast.LENGTH_SHORT).show();
-                    new Thread(() -> {
-                        String msg;
-                        boolean ok = false, website = false;
-                        try {
-                            SeedrApi.AddResult res = SeedrApi.addMagnet(u);
-                            ok = res.ok;
-                            website = res.website;
-                            msg = res.msg;
-                        } catch (Exception e) {
-                            msg = e.getMessage();
-                        }
-                        final boolean fOk = ok, fWebsite = website;
-                        final String fMsg = msg;
-                        main.post(() -> {
-                            if (fOk) {
-                                UiKit.makeToast(this, fMsg, Toast.LENGTH_LONG).show();
-                                return;
-                            }
-                            if (fWebsite) {          // Seedr's app API no longer adds: do it on seedr.cc
-                                sendToSeedr(u);
-                                return;
-                            }
-                            new UiDialog(this).setTitle("☁ Seedr").setMessage(fMsg)
-                                    .setPositiveButton(T.t("Open Seedr"), (x, y) -> SeedrActivity.open(this))
-                                    .setNeutralButton(T.t("Add on seedr.cc"), (x, y) -> sendToSeedr(u))
-                                    .setNegativeButton(T.t("Close"), null).show();
-                        });
-                    }).start();
-                } else if (w == 1) { pendingDl = null; offer(u, null); }
+                if (w == 0) addToSeedr(u);
+                else if (w == 1) { pendingDl = null; offer(u, null); }
                 else if (w == 2) copy(u);
-                else SeedrActivity.open(this);
+                else if (w == 3) SeedrActivity.open(this);
+                else peekTorrent(u);
             }).show();
+    }
+
+    /** A .torrent served from an address without ".torrent" in it: the torrent options, or save the file. */
+    private void torrentDownloadMenu(final String url, final String ua, final String cd, final String mime) {
+        new UiDialog(this).setTitle("🧲 " + T.t("Torrent file"))
+                .setItems(new String[]{
+                        "🔍  " + T.t("Look inside (files, sizes, fits Seedr?)"),
+                        "☁  " + T.t("Send to Seedr"),
+                        "▶  " + T.t("Play / open here"),
+                        "⬇  " + T.t("Save the .torrent file")
+                }, (d, w) -> {
+                    if (w == 0) peekTorrent(url);
+                    else if (w == 1) addToSeedr(url);
+                    else if (w == 2) { pendingDl = null; offer(url, null); }
+                    else BrowserDownloads.start(this, url, ua, cd, mime, web.getUrl());
+                }).show();
+    }
+
+    /** 🔍 Every file of a magnet / .torrent, its size, and whether it fits the Seedr space. */
+    private void peekTorrent(String u) {
+        TorrentPeek.show(this, u, new TorrentPeek.Host() {
+            @Override
+            public void playOnTv(List<String[]> items) {
+                String ip = Store.getStr("last_tv", "");
+                if (ip.isEmpty()) {
+                    UiKit.makeToast(BrowserActivity.this, T.t("Connect to your TV in Remote first"), Toast.LENGTH_LONG).show();
+                    return;
+                }
+                for (int i = 0; i < items.size(); i++)                 // first one now, the rest queued in order
+                    sendToTv(ip, items.get(i)[0], items.get(i)[1], i == 0 ? "now" : "queue");
+            }
+
+            @Override
+            public void playHere(String uri, String title) {
+                List<Store.Item> one = new ArrayList<>();
+                one.add(new Store.Item(title, uri, ""));
+                Remote.play(BrowserActivity.this, one, 0);
+            }
+
+            @Override
+            public void search(String q) {
+                newTab(BrowserPrefs.searchUrl(q));
+            }
+
+            @Override
+            public void addToSeedr(String link) {
+                BrowserActivity.this.addToSeedr(link);
+            }
+
+            @Override
+            public boolean hasTv() {
+                return !tv && !Store.getStr("last_tv", "").isEmpty();
+            }
+        });
+    }
+
+    /** ☁ Add a magnet / .torrent link to Seedr (a .torrent becomes its magnet link). */
+    private void addToSeedr(final String u) {
+        if (!SeedrApi.hasToken()) {                 // sign in once in the Seedr screen; the link is added right after
+            SeedrActivity.open(this, u);
+            return;
+        }
+        UiKit.makeToast(this, "☁ " + T.t("Sending to Seedr…"), Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String msg;
+            boolean ok = false, website = false;
+            try {
+                SeedrApi.AddResult res = SeedrApi.addMagnet(u);
+                ok = res.ok;
+                website = res.website;
+                msg = res.msg;
+            } catch (Exception e) {
+                msg = e.getMessage();
+            }
+            final boolean fOk = ok, fWebsite = website;
+            final String fMsg = msg;
+            main.post(() -> {
+                if (fOk) {
+                    UiKit.makeToast(this, fMsg, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (fWebsite) {          // Seedr's app API no longer adds: do it on seedr.cc
+                    sendToSeedr(u);
+                    return;
+                }
+                new UiDialog(this).setTitle("☁ Seedr").setMessage(fMsg)
+                        .setPositiveButton(T.t("Open Seedr"), (x, y) -> SeedrActivity.open(this))
+                        .setNeutralButton(T.t("Add on seedr.cc"), (x, y) -> sendToSeedr(u))
+                        .setNegativeButton(T.t("Close"), null).show();
+            });
+        }).start();
     }
 
     private String pendingSeedrMagnet;
