@@ -71,7 +71,10 @@ final class TorrentPeek {
             List<FileRow> rows = new ArrayList<>();
             try {
                 if (magnet) {
-                    for (Object[] f : TorrentEngine.get(a).listFiles(link)) {
+                    String boosted = TorrentDownloads.boostOn() ? TrackerList.boostMagnet(a, link) : link;   // 🚀 info sooner
+                    List<Object[]> got = TorrentEngine.get(a).listFiles(boosted);
+                    TorrentDownloads.aliasMeta(boosted, link);              // later opens of the plain link: no wait
+                    for (Object[] f : got) {
                         FileRow r = new FileRow();
                         r.index = (Integer) f[0];
                         r.path = (String) f[1];

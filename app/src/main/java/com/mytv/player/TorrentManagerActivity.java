@@ -381,6 +381,10 @@ public class TorrentManagerActivity extends Activity {
                             TorrentDownloads.recheck(src);
                             msg = T.t("Checking the downloaded data…");
                             break;
+                        case "/dlboost":
+                            TorrentDownloads.boost(src);
+                            msg = "🚀 " + T.t("Looking for more peers…");
+                            break;
                         case "/dlpauseall":
                             TorrentDownloads.pauseAll();
                             break;
@@ -422,6 +426,10 @@ public class TorrentManagerActivity extends Activity {
         if (!onTv && hasTv()) {
             labels.add("📱→📺  " + T.t("Play on TV from this phone"));
             acts.add(() -> filesDialog(o, false));
+        }
+        if (!done) {
+            labels.add("🚀  " + T.t("Boost — find more peers now"));
+            acts.add(() -> act("/dlboost", src, null));
         }
         labels.add("📂  " + T.t("Files — choose what downloads"));
         acts.add(() -> filesDialog(o, null));
@@ -651,7 +659,8 @@ public class TorrentManagerActivity extends Activity {
                 "📶  " + T.t("Wi-Fi only (never mobile data)") + ": " + onOff(s.optBoolean("wifi")),
                 "🌙  " + T.t("Only at night (1–6 AM)") + ": " + onOff(s.optBoolean("night")),
                 "🤝  " + T.t("Keep sharing after it finishes") + ": " + onOff(s.optBoolean("seed")),
-                "⚖  " + T.t("Share until ratio") + ": " + s.optDouble("ratio", 1.0)
+                "⚖  " + T.t("Share until ratio") + ": " + s.optDouble("ratio", 1.0),
+                "🚀  " + T.t("Boost — best trackers, ask again when few peers") + ": " + onOff(s.optBoolean("boost", true))
         };
         new UiDialog(this).setTitle("⚙ ZH Torrent" + (onTv ? " · TV" : "")).setItems(labels, (d, w) -> {
             switch (w) {
@@ -678,6 +687,9 @@ public class TorrentManagerActivity extends Activity {
                     break;
                 case 5:
                     setOne("seed", s.optBoolean("seed") ? "0" : "1");
+                    break;
+                case 7:
+                    setOne("boost", s.optBoolean("boost", true) ? "0" : "1");
                     break;
                 default:
                     pick(T.t("Share until ratio"), new String[]{"0.5", "1.0", "1.5", "2.0"}, i -> setOne("ratio", String.valueOf(ratios[i])));
@@ -739,6 +751,9 @@ public class TorrentManagerActivity extends Activity {
                 break;
             case "ratio":
                 Store.putStr("dl_seed_ratio", v);
+                break;
+            case "boost":
+                Store.putBool("dl_boost", "1".equals(v));
                 break;
             default:
                 break;
@@ -875,8 +890,10 @@ public class TorrentManagerActivity extends Activity {
                     }
                 } else {
                     name = TorrentPeek.dn(link);
-                    for (Object[] f : TorrentEngine.get(this).listFiles(link))
+                    String boosted = TorrentDownloads.boostOn() ? TrackerList.boostMagnet(this, link) : link;   // 🚀 info sooner
+                    for (Object[] f : TorrentEngine.get(this).listFiles(boosted))
                         files.add(new Object[]{f[0], f[1], f[2], 0L, f[3]});
+                    TorrentDownloads.aliasMeta(boosted, link);
                 }
             } catch (Exception ex) {
                 err = ex.getMessage();

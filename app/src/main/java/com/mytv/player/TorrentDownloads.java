@@ -44,6 +44,7 @@ public final class TorrentDownloads {
         public int peers, seeds;
         public String error = "";
         boolean seeding;                       // finished, still sharing
+        long lastBoost;                        // 🚀 last time more peers were looked for
 
         /** Downloading / Seeding / Finished / Paused / Queued / Waiting — for the filter tabs. */
         public String kind() {
@@ -102,6 +103,11 @@ public final class TorrentDownloads {
         } catch (Exception e) {
             return 1f;
         }
+    }
+
+    /** 🚀 Find peers faster: the best public trackers (fresh list, daily) + asking again when few peers. */
+    public static boolean boostOn() {
+        return Store.getBool("dl_boost", true);
     }
 
     public static long speedDown() {
@@ -294,6 +300,47 @@ public final class TorrentDownloads {
         save();
     }
 
+    /** 🚀 The user's "Boost" button: more trackers and ask everyone again, right now. */
+    public static synchronized void boost(String src) {
+        Dl d = list.get(src);
+        if (d == null) return;
+        if (d.th == null) {                                  // not started yet: start it now, first in line
+            d.paused = false;
+            moveTop(src);
+            return;
+        }
+        boostNow(d);
+    }
+
+    /**
+     * Adds the best public trackers to a running torrent and asks the trackers and the DHT for peers again.
+     * Engine calls by name: nothing breaks if this engine version names them differently.
+     */
+    static void boostNow(Dl d) {
+        d.lastBoost = System.currentTimeMillis();
+        TorrentHandle th = d.th;
+        if (th == null || app == null) return;
+        try {
+            Class<?> ae = Class.forName("org.libtorrent4j.AnnounceEntry");
+            java.lang.reflect.Constructor<?> mk = ae.getConstructor(String.class);
+            int n = 0;
+            for (String tr : TrackerList.get(app)) {
+                call(th, "addTracker", mk.newInstance(tr));
+                if (++n >= 40) break;
+            }
+        } catch (Throwable ignored) {
+        }
+        call(th, "forceReannounce");
+        call(th, "forceDHTAnnounce");
+    }
+
+    /** "Look inside" fetched the info with a boosted magnet: let the plain link find it too (no second wait). */
+    public static void aliasMeta(String fetchedWith, String plain) {
+        if (fetchedWith == null || plain == null || fetchedWith.equals(plain)) return;
+        String v = Store.getStr("tmeta_" + Integer.toHexString(fetchedWith.trim().hashCode()), "");
+        if (!v.isEmpty() && new File(v).exists()) Store.putStr("tmeta_" + Integer.toHexString(plain.trim().hashCode()), v);
+    }
+
     /** Check the downloaded data again (after moving / a crash). */
     public static synchronized void recheck(String src) {
         Dl d = list.get(src);
@@ -434,6 +481,7 @@ public final class TorrentDownloads {
                         d.doneBytes = got;
                     }
                     d.eta = d.rate > 0 && wanted > got ? (wanted - got) / d.rate : -1;
+                    if (boostOn() && d.peers < 15 && System.currentTimeMillis() - d.lastBoost > 4 * 60 * 1000L) boostNow(d);
                     down += d.rate;
                     upAll += d.up;
                     active.add(d);
@@ -534,7 +582,8 @@ public final class TorrentDownloads {
             TorrentInfo ti;
             if (saved.exists()) ti = new TorrentInfo(saved);
             else if (d.src.startsWith("magnet:")) {
-                byte[] data = s.fetchMagnet(d.src, 120, dir);
+                String m = boostOn() ? TrackerList.boostMagnet(app, d.src) : d.src;   // more trackers = info sooner
+                byte[] data = s.fetchMagnet(m, 120, dir);
                 if (data == null) {
                     d.state = "No peers yet — will retry";
                     return;
@@ -581,6 +630,7 @@ public final class TorrentDownloads {
             th.resume();
             d.th = th;
             d.error = "";
+            if (boostOn()) boostNow(d);
             save();
         } catch (Exception e) {
             d.error = String.valueOf(e.getMessage());
@@ -640,7 +690,7 @@ public final class TorrentDownloads {
     /** The settings, for the phone remote. */
     public static JSONObject settingsJson() throws Exception {
         return new JSONObject().put("night", nightOnly()).put("max", maxActive()).put("down", downLimitKb()).put("up", upLimitKb())
-                .put("wifi", wifiOnly()).put("seed", seedAfter()).put("ratio", seedRatio())
+                .put("wifi", wifiOnly()).put("seed", seedAfter()).put("ratio", seedRatio()).put("boost", boostOn())
                 .put("free", app == null ? -1 : freeSpace(app)).put("speedDown", totalDown).put("speedUp", totalUp);
     }
 
