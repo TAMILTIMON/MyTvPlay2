@@ -688,7 +688,12 @@ public final class TorrentEngine {
         }
     }
 
-    public String currentHash() {
+    /** The file being downloaded now (-1 = none). */
+    public int activeFile() {
+        return handle == null ? -1 : activeFile;
+    }
+
+        public String currentHash() {
         return hash == null ? "" : hash;
     }
 

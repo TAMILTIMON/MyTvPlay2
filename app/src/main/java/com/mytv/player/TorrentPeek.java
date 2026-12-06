@@ -28,6 +28,9 @@ final class TorrentPeek {
         /** Play these (torrent link with a file choice, title) on the TV: first now, the rest queued. */
         void playOnTv(List<String[]> items);
 
+        /** 📱→📺 This phone downloads them, the TV plays from the phone. */
+        void playOnTvFromPhone(List<String[]> items);
+
         /** Play on this device. */
         void playHere(String uri, String title);
 
@@ -197,6 +200,13 @@ final class TorrentPeek {
         box.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(a, 300)));
         box.addView(picked);
         update.run();
+        final CheckBox viaPhone = new CheckBox(a);
+        viaPhone.setText(T.t("📱 This phone downloads, the TV just plays (no Seedr, no space limit but the phone's)"));
+        viaPhone.setTextSize(13);
+        viaPhone.setTextColor(Ui.TEXT);
+        viaPhone.setChecked(Store.getBool("tor_phone", true));
+        viaPhone.setOnCheckedChangeListener((v, on) -> Store.putBool("tor_phone", on));
+        if (host.hasTv()) box.addView(viaPhone);
 
         UiDialog d = new UiDialog(a);
         d.setTitle("🔍 " + T.t("Look inside")).setView(box)
@@ -208,7 +218,8 @@ final class TorrentPeek {
                         UiKit.makeToast(a, T.t("Tick one or more episodes first"), Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    if (host.hasTv()) host.playOnTv(items);
+                    if (host.hasTv() && viaPhone.isChecked()) host.playOnTvFromPhone(items);
+                    else if (host.hasTv()) host.playOnTv(items);
                     else host.playHere(items.get(0)[0], items.get(0)[1]);
                 })
                 .setNeutralButton(fits || free < 0 ? "☁ " + T.t("Add all to Seedr") : T.t("Free up Seedr space"), (x, y) -> {
@@ -224,12 +235,12 @@ final class TorrentPeek {
         List<String> labels = new ArrayList<>();
         final List<Runnable> acts = new ArrayList<>();
         if (r.media && host.hasTv()) {
-            labels.add("📺  " + T.t("Play this on TV (only this file downloads)"));
-            acts.add(() -> {
-                List<String[]> one = new ArrayList<>();
-                one.add(new String[]{uri, r.name});
-                host.playOnTv(one);
-            });
+            final List<String[]> one = new ArrayList<>();
+            one.add(new String[]{uri, r.name});
+            labels.add("📱→📺  " + T.t("Play on TV — this phone downloads it"));
+            acts.add(() -> host.playOnTvFromPhone(one));
+            labels.add("📺  " + T.t("Play on TV — the TV downloads it"));
+            acts.add(() -> host.playOnTv(one));
         }
         if (r.media) {
             labels.add("▶  " + T.t("Play on this device"));

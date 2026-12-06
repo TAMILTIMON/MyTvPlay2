@@ -3095,13 +3095,17 @@ public class BrowserActivity extends AppCompatActivity {
                 "▶  " + T.t("Play / open here"),
                 "📋  " + T.t("Copy link"),
                 "📂  " + T.t("Open Seedr"),
-                "🔍  " + T.t("Look inside (files, sizes, fits Seedr?)")
+                "🔍  " + T.t("Look inside (files, sizes, fits Seedr?)"),
+                "📱→📺  " + T.t("Play on TV — this phone downloads it (pick episodes)")
             }, (d2, w) -> {
                 if (w == 0) addToSeedr(u);
                 else if (w == 1) { pendingDl = null; offer(u, null); }
                 else if (w == 2) copy(u);
                 else if (w == 3) SeedrActivity.open(this);
-                else peekTorrent(u);
+                else {
+                    if (w == 5) Store.putBool("tor_phone", true);       // the tick box starts on "this phone downloads"
+                    peekTorrent(u);
+                }
             }).show();
     }
 
@@ -3133,6 +3137,11 @@ public class BrowserActivity extends AppCompatActivity {
                 }
                 for (int i = 0; i < items.size(); i++)                 // first one now, the rest queued in order
                     sendToTv(ip, items.get(i)[0], items.get(i)[1], i == 0 ? "now" : "queue");
+            }
+
+            @Override
+            public void playOnTvFromPhone(List<String[]> items) {
+                PhoneTorrent.cast(BrowserActivity.this, Store.getStr("last_tv", ""), items);
             }
 
             @Override

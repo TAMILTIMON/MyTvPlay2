@@ -901,7 +901,7 @@ public class WebServer extends NanoHTTPD {
             if (sender == null || sender.isEmpty() || sender.startsWith("127.") || sender.contains(":")) return u;
             java.net.URI x = new java.net.URI(u.trim());
             String path = x.getRawPath() == null ? "" : x.getRawPath();
-            if ("http".equals(x.getScheme()) && x.getPort() == RemoteService.PORT && (path.startsWith("/local/") || path.startsWith("/fs/") || path.startsWith("/relay/"))
+            if ("http".equals(x.getScheme()) && x.getPort() == RemoteService.PORT && (path.startsWith("/local/") || path.startsWith("/fs/") || path.startsWith("/relay/") || path.startsWith("/torrent/"))
                     && !sender.equals(x.getHost())) {
                 return "http://" + sender + ":" + RemoteService.PORT + path + (x.getRawQuery() == null ? "" : "?" + x.getRawQuery())
                         + (x.getRawFragment() == null ? "" : "#" + x.getRawFragment());
@@ -1354,6 +1354,8 @@ public class WebServer extends NanoHTTPD {
         String fname = parts.length > 4 ? parts[4] : "";
         TorrentEngine te = TorrentEngine.get(ctx);
         long size = te.prepare(h, idx);
+        PhoneTorrent.served();                                   // 📱→📺 the TV is watching from this phone
+        if (!"127.0.0.1".equals(s.getRemoteIpAddress())) BrowserRelay.Keep.touch();   // keep the phone's Wi-Fi awake
         if (size < 0) return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Torrent is not active");
 
         String range = s.getHeaders().get("range");

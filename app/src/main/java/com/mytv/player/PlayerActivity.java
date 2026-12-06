@@ -2065,7 +2065,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         if (startMs > 0) m.addOption(String.format(Locale.US, ":start-time=%.2f", startMs / 1000.0));
         if (Store.getInt("hw", 0) == 1) m.setHWDecoderEnabled(false, false);
-        if (it.u.contains("127.0.0.1:" + RemoteService.PORT + "/torrent/")) m.addOption(":network-caching=8000");
+        if (it.u.contains(":" + RemoteService.PORT + "/torrent/")) m.addOption(":network-caching=8000");   // (also from a phone)
         {                                                            // ✨ crispness / noise reduction (software decoder only)
             if (!it.u.equals(enhUrl)) {
                 enhUrl = it.u;
