@@ -60,6 +60,7 @@ public class LedService extends Service {
             return START_NOT_STICKY;
         }
         LedSync.start(this);
+        LedUsbWatch.start(this);                           // a camera plugged in later starts by itself
         Intent data = intent == null ? null : intent.getParcelableExtra(EXTRA_DATA);
         if (data != null) {
             try {                                          // Android 10+: in front as a screen-capture service first

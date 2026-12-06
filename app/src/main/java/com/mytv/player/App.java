@@ -113,6 +113,7 @@ public class App extends Application {
         Auth.noteInstall(this);
         Broadcast.channel(this);
         Push.init(this);                                         // instant broadcast notifications (if set up)
+        LedUsbWatch.start(this);                                 // 📷 USB camera plugged in → notice it, LED camera starts
         TvHome.refresh(this);                                    // ZH Play row on the Android TV home screen
         if (Ui.isTv(this) || !Store.getBool("exited", false)) RemoteService.start(this);
         if (Ui.isTv(this) && !Store.getBool("exited", false)) LedSync.apply(this);   // 💡 LED strip sync, if switched on

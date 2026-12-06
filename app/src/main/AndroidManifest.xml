@@ -379,6 +379,21 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:exported="false"
             android:label="LED strip" />
+        <!-- 📷 a USB camera plugged in: ZH Play notices it (LED camera) even when not running -->
+        <activity
+            android:name=".UsbCameraActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_camera" />
+        </activity>
+
         <service
             android:name=".LedService"
             android:exported="false"

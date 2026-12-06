@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- USB video (UVC) cameras: class 14 on the device or any of its interfaces (Logitech B525 and other webcams) -->
+<resources>
+    <usb-device class="14" />
+</resources>
