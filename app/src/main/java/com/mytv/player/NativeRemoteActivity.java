@@ -942,7 +942,7 @@ public class NativeRemoteActivity extends AppCompatActivity {
             LinearLayout row = new LinearLayout(this);
             for (int c = 0; c < 3; c++) {
                 final String k = keysOf[r][c];
-                TextView b = new TextView(this);
+                TextView b = new ZhText(this);
                 b.setText(rows[r][c]);
                 b.setGravity(Gravity.CENTER);
                 b.setTextSize(k.equals("ok") ? 17 : 24);
@@ -1873,7 +1873,7 @@ public class NativeRemoteActivity extends AppCompatActivity {
         LinearLayout st = card(p, T.t("Subtitle style"));
         sizeBtn = full(st, btn("", false, v -> pickOpt("subsizes", "subsize", T.t("Subtitle size"))));
         encBtn = full(st, btn("", false, v -> pickOpt("encs", "subenc", T.t("Subtitle encoding"))));
-        subBg = new CheckBox(this);
+        subBg = new ZhCheck(this);
         subBg.setText(T.t("Background box: "));
         subBg.setTextColor(Ui.TEXT);
         subBg.setOnClickListener(v -> cmd("subbg", subBg.isChecked() ? "1" : "0"));
@@ -1963,7 +1963,7 @@ public class NativeRemoteActivity extends AppCompatActivity {
         LinearLayout e = card(p, T.t("Equalizer"));
         LinearLayout er = new LinearLayout(this);
         er.setGravity(Gravity.CENTER_VERTICAL);
-        eqOn = new CheckBox(this);
+        eqOn = new ZhCheck(this);
         eqOn.setText(T.t("Equalizer on"));
         eqOn.setTextColor(Ui.TEXT);
         eqOn.setOnClickListener(v -> cmd("eq_on", eqOn.isChecked() ? "1" : "0"));

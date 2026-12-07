@@ -196,7 +196,7 @@ final class TorrentPeek {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, Ui.dp(a, 2), 0, Ui.dp(a, 2));
-            CheckBox cb = new CheckBox(a);
+            CheckBox cb = new ZhCheck(a);
             cb.setEnabled(r.media);
             cb.setOnCheckedChangeListener((v, on) -> update.run());
             checks.add(cb);
@@ -214,7 +214,7 @@ final class TorrentPeek {
         box.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(a, 300)));
         box.addView(picked);
         update.run();
-        final CheckBox viaPhone = new CheckBox(a);
+        final CheckBox viaPhone = new ZhCheck(a);
         viaPhone.setText(T.t("📱 This phone downloads, the TV just plays (no Seedr, no space limit but the phone's)"));
         viaPhone.setTextSize(13);
         viaPhone.setTextColor(Ui.TEXT);

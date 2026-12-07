@@ -156,8 +156,8 @@ public class BrowserPlayService extends Service {
                 if (nm != null) nm.createNotificationChannel(new NotificationChannel(CH, "ZH Browser", NotificationManager.IMPORTANCE_LOW));
                 b = new Notification.Builder(this, CH);
             } else b = new Notification.Builder(this);
-            Notification n = b.setSmallIcon(R.drawable.lc_play).setContentTitle(title.isEmpty() ? T.t("Browser") : title)
-                    .setContentText(T.t("Playing in the background")).setShowWhen(false).build();
+            Notification n = b.setSmallIcon(R.drawable.lc_play).setContentTitle(UiKit.noEmoji(title.isEmpty() ? T.t("Browser") : title))
+                    .setContentText(UiKit.noEmoji(T.t("Playing in the background"))).setShowWhen(false).build();
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
             else startForeground(ID, n);
             isForeground = true;
@@ -226,8 +226,8 @@ public class BrowserPlayService extends Service {
         int f = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         b.setSmallIcon(R.drawable.lc_play)
                 .setLargeIcon(art != null ? art : android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.zh_logo))
-                .setContentTitle(title.isEmpty() ? T.t("Browser") : title)
-                .setContentText(!artist.isEmpty() ? artist : T.t(playing ? "Playing in the background" : "Paused"))
+                .setContentTitle(UiKit.noEmoji(title.isEmpty() ? T.t("Browser") : title))
+                .setContentText(UiKit.noEmoji(!artist.isEmpty() ? artist : T.t(playing ? "Playing in the background" : "Paused")))
                 .setOngoing(playing)
                 .setShowWhen(false)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)

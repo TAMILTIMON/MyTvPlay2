@@ -312,7 +312,7 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private TextView text(float sp, int color) {
-        TextView t = new TextView(this);
+        TextView t = new ZhText(this);
         t.setTextSize(sp);
         t.setTextColor(color);
         t.setShadowLayer(4, 0, 0, Color.BLACK);
@@ -3086,12 +3086,12 @@ public class PlayerActivity extends AppCompatActivity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24), dp(16), dp(24), dp(8));
-        final TextView tv = new TextView(this);
+        final TextView tv = new ZhText(this);
         tv.setTextSize(32);
         tv.setGravity(Gravity.CENTER);
         tv.setText("◀  " + fmt.f(value) + "  ▶");
         box.addView(tv);
-        TextView hint = new TextView(this);
+        TextView hint = new ZhText(this);
         hint.setGravity(Gravity.CENTER);
         hint.setText(T.t("Use ◀ ▶ on the remote to change"));
         box.addView(hint);
@@ -3337,11 +3337,11 @@ public class PlayerActivity extends AppCompatActivity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), 0, dp(20), 0);
-        TextView l1 = new TextView(this);
+        TextView l1 = new ZhText(this);
         l1.setText(T.t("Languages (codes, comma separated): en, ta, hi, ml, te…"));
         final android.widget.EditText langs = new android.widget.EditText(this);
         langs.setText(SubSearch.langs());
-        TextView l2 = new TextView(this);
+        TextView l2 = new ZhText(this);
         l2.setText(T.t("OpenSubtitles API key (free at opensubtitles.com → API consumers). Optional."));
         final android.widget.EditText key = new android.widget.EditText(this);
         key.setText(Store.getStr("os_key", ""));
@@ -3560,13 +3560,13 @@ public class PlayerActivity extends AppCompatActivity {
                     android.widget.ImageView iv = new android.widget.ImageView(PlayerActivity.this);
                     iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
                     row.addView(iv, new LinearLayout.LayoutParams(dp(56), dp(36)));
-                    TextView tv = new TextView(PlayerActivity.this);
+                    TextView tv = new ZhText(PlayerActivity.this);
                     tv.setTextSize(16);
                     tv.setSingleLine(true);
                     tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     tv.setPadding(dp(12), 0, 0, 0);
                     row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-                    TextView g = new TextView(PlayerActivity.this);
+                    TextView g = new ZhText(PlayerActivity.this);
                     g.setTextSize(11);
                     g.setAlpha(0.6f);
                     row.addView(g);
@@ -3706,7 +3706,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        final CheckBox on = new CheckBox(this);
+        final CheckBox on = new ZhCheck(this);
         on.setText("On");
         on.setTextSize(17);
         on.setChecked(Store.getBool("eq_on", false));
@@ -3740,7 +3740,7 @@ public class PlayerActivity extends AppCompatActivity {
                 dp(250));
         elp.setMargins(0, dp(12), 0, 0);
         box.addView(eq, elp);
-        TextView hint = new TextView(this);
+        TextView hint = new ZhText(this);
         hint.setText(T.t("◀ ▶ choose band   ·   ▲ ▼ change level   ·   touch: drag up / down"));
         hint.setTextSize(12);
         hint.setGravity(Gravity.CENTER);

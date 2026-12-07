@@ -396,7 +396,7 @@ public final class SettingsDialog {
         box.setOrientation(LinearLayout.VERTICAL);
         int p = Ui.dp(a, 20);
         box.setPadding(p, p / 2, p, 0);
-        final CheckBox on = new CheckBox(a);
+        final CheckBox on = new ZhCheck(a);
         on.setText(T.t("Equalizer on"));
         on.setChecked(Store.getBool("eq_on", false));
         on.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {

@@ -122,7 +122,7 @@ final class AutoExit {
         final String[] units = {T.t("minutes"), T.t("hours"), T.t("days")};
         final int[] mult = {1, 60, 1440};
         final int[] unit = {0};
-        final android.widget.TextView u = new android.widget.TextView(a);
+        final android.widget.TextView u = new ZhText(a);
         u.setText(units[0] + "  ▾");
         u.setTextSize(16);
         u.setTextColor(Ui.TEXT);

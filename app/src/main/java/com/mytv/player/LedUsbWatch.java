@@ -158,8 +158,8 @@ final class LedUsbWatch {
             PendingIntent open = PendingIntent.getActivity(app, NOTE_ID, new Intent(app, LedActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
             nm.notify(NOTE_ID, b.setSmallIcon(android.R.drawable.ic_menu_camera)
-                    .setContentTitle(title)
-                    .setContentText(text)
+                    .setContentTitle(UiKit.noEmoji(title))
+                    .setContentText(UiKit.noEmoji(text))
                     .setContentIntent(open)
                     .setAutoCancel(true)
                     .build());

@@ -235,7 +235,7 @@ public final class Ui {
     }
 
     public static TextView text(Context c, float sp, int color, boolean bold) {
-        TextView t = new TextView(c);
+        TextView t = new ZhText(c);
         t.setTextSize(sp);
         t.setTextColor(color);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);

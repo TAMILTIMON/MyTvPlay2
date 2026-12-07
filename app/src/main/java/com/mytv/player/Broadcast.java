@@ -164,7 +164,7 @@ final class Broadcast {
         if (root == null) return;
         TextView t = bars.get(a);
         if (t == null) {
-            t = new TextView(a);
+            t = new ZhText(a);
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.MARQUEE);
             t.setMarqueeRepeatLimit(-1);
@@ -334,7 +334,7 @@ final class Broadcast {
                     PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
             android.app.Notification.Builder nb = Build.VERSION.SDK_INT >= 26
                     ? new android.app.Notification.Builder(c, live ? CH_LIVE : CH) : new android.app.Notification.Builder(c);
-            nb.setSmallIcon(R.drawable.lc_tv).setContentTitle(title).setContentText(body).setAutoCancel(true).setContentIntent(pi)
+            nb.setSmallIcon(R.drawable.lc_tv).setContentTitle(UiKit.noEmoji(title)).setContentText(UiKit.noEmoji(body)).setAutoCancel(true).setContentIntent(pi)
                     .setStyle(new android.app.Notification.BigTextStyle().bigText(body));      // full message, not one cut line
             if (Build.VERSION.SDK_INT >= 21) nb.setColor(0xFF8B5CF6).setCategory(android.app.Notification.CATEGORY_RECOMMENDATION);
             try {

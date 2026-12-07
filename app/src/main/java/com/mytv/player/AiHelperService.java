@@ -92,8 +92,8 @@ public class AiHelperService extends Service {
             if (nm != null) nm.createNotificationChannel(new NotificationChannel(CH, "TV AI helper", NotificationManager.IMPORTANCE_MIN));
             b = new Notification.Builder(this, CH);
         } else b = new Notification.Builder(this);
-        return b.setSmallIcon(android.R.drawable.star_on).setContentTitle(T.t("Helping the TV's AI"))
-                .setContentText(text).setOngoing(true).build();
+        return b.setSmallIcon(android.R.drawable.star_on).setContentTitle(UiKit.noEmoji(T.t("Helping the TV's AI")))
+                .setContentText(UiKit.noEmoji(text)).setOngoing(true).build();
     }
 
     @Override

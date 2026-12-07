@@ -53,7 +53,7 @@ public class StickerShowActivity extends Activity {
         img.setScaleType(ImageView.ScaleType.FIT_CENTER);
         int side = (int) (Math.min(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels) * 0.55f);
         box.addView(img, new LinearLayout.LayoutParams(side, side));
-        from = new TextView(this);
+        from = new ZhText(this);
         from.setTextColor(Color.WHITE);
         from.setTextSize(15);
         from.setTypeface(Typeface.DEFAULT_BOLD);

@@ -74,7 +74,7 @@ final class VoiceNote {
         }
 
         TextView text(float sp, int color, boolean bold) {
-            TextView t = new TextView(a);
+            TextView t = new ZhText(a);
             t.setTextSize(sp);
             t.setTextColor(color);
             t.setGravity(Gravity.CENTER);

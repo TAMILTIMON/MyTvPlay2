@@ -238,7 +238,7 @@ final class Vault {
             return;
         }
         Runnable go = () -> {
-            final TextView status = new TextView(a);
+            final TextView status = new ZhText(a);
             status.setTextColor(Ui.TEXT);
             status.setTextSize(15);
             status.setPadding(Ui.dp(a, 22), Ui.dp(a, 14), Ui.dp(a, 22), Ui.dp(a, 8));
@@ -418,7 +418,7 @@ final class Vault {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(Ui.dp(a, 20), Ui.dp(a, 6), Ui.dp(a, 20), 0);
-        TextView why = new TextView(a);
+        TextView why = new ZhText(a);
         why.setTextColor(Ui.DIM);
         why.setTextSize(13);
         why.setText(T.t("Choose a password for the Private folder. If you forget it, the private files can't be opened."));

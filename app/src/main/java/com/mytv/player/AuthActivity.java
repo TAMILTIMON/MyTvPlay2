@@ -129,7 +129,7 @@ public class AuthActivity extends Activity {
     // ------------------------------------------------------------------ screens
 
     private TextView text(float sp, int color, boolean bold) {
-        TextView t = new TextView(this);
+        TextView t = new ZhText(this);
         t.setTextSize(sp);
         t.setTextColor(color);
         t.setGravity(Gravity.CENTER);

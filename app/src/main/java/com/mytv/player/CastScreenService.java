@@ -365,7 +365,7 @@ public class CastScreenService extends Service {
         } else b = new Notification.Builder(this);
         int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         PendingIntent stop = PendingIntent.getService(this, 41, new Intent(this, CastScreenService.class).setAction("stop"), fl);
-        b.setSmallIcon(R.drawable.lc_tv).setContentTitle("ZH Play · " + T.t("Screen cast")).setContentText(text)
+        b.setSmallIcon(R.drawable.lc_tv).setContentTitle(UiKit.noEmoji("ZH Play · " + T.t("Screen cast"))).setContentText(UiKit.noEmoji(text))
                 .setOngoing(true).addAction(android.R.drawable.ic_menu_close_clear_cancel, T.t("Stop"), stop);
         Notification n = b.build();
         if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);

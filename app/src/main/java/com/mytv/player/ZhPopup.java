@@ -62,7 +62,7 @@ final class ZhPopup {
             bg.setStroke(dp(a, 1), (accent & 0x00FFFFFF) | 0x66000000);
             card.setBackground(bg);
             card.setElevation(dp(a, 10));
-            TextView ic = new TextView(a);
+            TextView ic = new ZhText(a);
             ic.setText(icon);
             ic.setTextSize(16);
             ic.setTextColor(Color.WHITE);
@@ -73,14 +73,14 @@ final class ZhPopup {
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(dp(a, 12), 0, 0, 0);
             if (title != null && !title.isEmpty()) {
-                TextView t = new TextView(a);
+                TextView t = new ZhText(a);
                 t.setText(title);
                 t.setTextSize(15);
                 t.setTypeface(Typeface.DEFAULT_BOLD);
                 t.setTextColor(Ui.TEXT);
                 col.addView(t);
             }
-            TextView b = new TextView(a);
+            TextView b = new ZhText(a);
             b.setText(body);
             b.setTextSize(14);
             b.setTextColor(title == null || title.isEmpty() ? Ui.TEXT : Ui.DIM);
@@ -119,13 +119,13 @@ final class ZhPopup {
         c.setPadding(dp(a, 22), dp(a, 22), dp(a, 22), dp(a, 18));
         c.setBackground(round(Ui.dark() ? 0xFF161D2E : 0xFFFFFFFF, dp(a, 26)));
         c.setElevation(dp(a, 16));
-        TextView ic = new TextView(a);
+        TextView ic = new ZhText(a);
         ic.setText(icon);
         ic.setTextSize(26);
         ic.setGravity(Gravity.CENTER);
         ic.setBackground(round((iconColor & 0x00FFFFFF) | 0x33000000, dp(a, 30)));
         c.addView(ic, new LinearLayout.LayoutParams(dp(a, 60), dp(a, 60)));
-        TextView t = new TextView(a);
+        TextView t = new ZhText(a);
         t.setText(title);
         t.setTextSize(19);
         t.setTypeface(Typeface.DEFAULT_BOLD);
@@ -134,7 +134,7 @@ final class ZhPopup {
         t.setPadding(0, dp(a, 14), 0, dp(a, 6));
         c.addView(t);
         if (message != null && !message.isEmpty()) {
-            TextView m = new TextView(a);
+            TextView m = new ZhText(a);
             m.setText(message);
             m.setTextSize(15);
             m.setTextColor(Ui.DIM);
@@ -173,7 +173,7 @@ final class ZhPopup {
     }
 
     static TextView button(Activity a, String label, boolean primary, boolean danger) {
-        TextView b = new TextView(a);
+        TextView b = new ZhText(a);
         b.setText(label);
         b.setTextSize(15);
         b.setTypeface(Typeface.DEFAULT_BOLD);

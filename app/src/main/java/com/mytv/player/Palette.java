@@ -252,7 +252,7 @@ public final class Palette {
             row.setGravity(Gravity.CENTER);
             box.addView(row);
         }
-        TextView custom = new TextView(a);
+        TextView custom = new ZhText(a);
         custom.setText("🎨");
         custom.setTextSize(18);
         custom.setGravity(Gravity.CENTER);

@@ -281,6 +281,8 @@ public final class UiKit {
 
     // ================================================================== emoji → Lucide icon
     private static final String[][] EMOJI_ICON = {
+            {"🤝", "share-2"}, {"⚖", "sliders-horizontal"}, {"🐢", "gauge"}, {"⏸", "pause"}, {"⏳", "timer"},
+            {"☁", "cloud-download"}, {"📷", "camera"}, {"🛡", "shield"}, {"✗", "x"}, {"🟡", "circle"},
             {"👨", "users"}, {"👶", "users"}, {"🧑", "users"}, {"📁", "folder"}, {"📂", "folder-open"}, {"📊", "gauge"},
             {"🎬", "film"}, {"🖧", "network"}, {"🌐", "languages"}, {"🕘", "clock"}, {"🎵", "list-music"}, {"★", "star"},
             {"⭐", "star"}, {"☆", "star"}, {"✓", "check"}, {"✅", "check"}, {"🧲", "magnet"}, {"🔍", "search"},
@@ -322,18 +324,32 @@ public final class UiKit {
     private static final String KEEP = "→←↑↓✓✔✕★▶◀▲▼❚●○•·×–—…";
 
     /** Removes emoji / pictographs ("🔊 Volume" → "Volume"), keeps normal symbols like → ✓ ★. */
+    /** A keyboard emoji (or its joiners / variation marks) — not a plain typographic symbol from KEEP. */
+    public static boolean isEmojiCp(int cp) {
+        if (KEEP.indexOf(cp) >= 0) return false;
+        int type = Character.getType(cp);
+        return cp > 0xFFFF || type == Character.OTHER_SYMBOL || cp == 0xFE0F || cp == 0x200D
+                || cp == 0x20E3 || (cp >= 0x2190 && cp <= 0x21FF && cp > 0x2199) || cp == 0x2328 || cp == 0x23CF
+                || (cp >= 0x23E9 && cp <= 0x23FA);
+    }
+
+    public static boolean hasEmoji(CharSequence cs) {
+        if (cs == null) return false;
+        for (int i = 0; i < cs.length(); ) {
+            int cp = Character.codePointAt(cs, i);
+            if (isEmojiCp(cp)) return true;
+            i += Character.charCount(cp);
+        }
+        return false;
+    }
+
     public static String noEmoji(CharSequence cs) {
         if (cs == null) return "";
         String s = cs.toString();
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < s.length(); ) {
             int cp = s.codePointAt(i);
-            boolean keep = KEEP.indexOf(cp) >= 0;
-            int type = Character.getType(cp);
-            boolean emoji = !keep && (cp > 0xFFFF || type == Character.OTHER_SYMBOL || cp == 0xFE0F || cp == 0x200D
-                    || cp == 0x20E3 || (cp >= 0x2190 && cp <= 0x21FF && cp > 0x2199) || cp == 0x2328 || cp == 0x23CF
-                    || (cp >= 0x23E9 && cp <= 0x23FA));
-            if (!emoji) b.appendCodePoint(cp);
+            if (!isEmojiCp(cp)) b.appendCodePoint(cp);
             i += Character.charCount(cp);
         }
         return b.toString().replaceAll("[ \\t]{2,}", " ").replaceAll("(?m)^ +", "").trim();

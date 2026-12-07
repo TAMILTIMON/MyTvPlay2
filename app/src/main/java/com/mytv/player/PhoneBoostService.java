@@ -150,8 +150,8 @@ public class PhoneBoostService extends Service {
             if (nm != null) nm.createNotificationChannel(new NotificationChannel(CH, "Phone boost", NotificationManager.IMPORTANCE_LOW));
             b = new Notification.Builder(this, CH);
         } else b = new Notification.Builder(this);
-        return b.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("🚀 " + T.t("Playing on the TV through this phone"))
-                .setContentText(text).setOngoing(true).build();
+        return b.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(UiKit.noEmoji("🚀 " + T.t("Playing on the TV through this phone")))
+                .setContentText(UiKit.noEmoji(text)).setOngoing(true).build();
     }
 
     @Override

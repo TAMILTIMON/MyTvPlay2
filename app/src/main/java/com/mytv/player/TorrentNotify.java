@@ -66,8 +66,8 @@ final class TorrentNotify {
             PendingIntent open = PendingIntent.getActivity(app, ID, new Intent(app, TorrentManagerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), fl);
             b.setSmallIcon(android.R.drawable.stat_sys_download)
-                    .setContentTitle(title)
-                    .setContentText(text)
+                    .setContentTitle(UiKit.noEmoji(title))
+                    .setContentText(UiKit.noEmoji(text))
                     .setContentIntent(open)
                     .setOngoing(dl > 0)
                     .setOnlyAlertOnce(true);
@@ -103,8 +103,8 @@ final class TorrentNotify {
             PendingIntent open = PendingIntent.getActivity(app, ID + 3, new Intent(app, TorrentManagerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), fl);
             nm.notify(ID + 10 + Math.abs(name.hashCode() % 1000), b.setSmallIcon(android.R.drawable.stat_sys_download_done)
-                    .setContentTitle("✅ " + T.t("Downloaded"))
-                    .setContentText(name)
+                    .setContentTitle(UiKit.noEmoji("✅ " + T.t("Downloaded")))
+                    .setContentText(UiKit.noEmoji(name))
                     .setContentIntent(open)
                     .setAutoCancel(true)
                     .build());

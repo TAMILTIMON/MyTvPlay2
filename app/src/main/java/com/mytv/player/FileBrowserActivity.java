@@ -45,10 +45,10 @@ public class FileBrowserActivity extends AppCompatActivity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(Ui.background());
         root.setPadding(dp(48), dp(32), dp(48), dp(24));
-        header = new TextView(this);
+        header = new ZhText(this);
         header.setTextSize(28);
         header.setTextColor(Ui.TEXT);
-        info = new TextView(this);
+        info = new ZhText(this);
         info.setTextSize(15);
         info.setTextColor(Ui.DIM);
         info.setPadding(0, dp(6), 0, dp(12));

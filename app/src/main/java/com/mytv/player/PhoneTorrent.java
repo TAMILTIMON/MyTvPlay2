@@ -185,8 +185,8 @@ final class PhoneTorrent {
             int fl = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
             PendingIntent stop = PendingIntent.getBroadcast(app, NOTE, new Intent(ACTION_STOP).setPackage(app.getPackageName()), fl);
             b.setSmallIcon(android.R.drawable.stat_sys_download)
-                    .setContentTitle(t)
-                    .setContentText(text)
+                    .setContentTitle(UiKit.noEmoji(t))
+                    .setContentText(UiKit.noEmoji(text))
                     .setOngoing(true)
                     .setOnlyAlertOnce(true);
             //noinspection deprecation

@@ -89,7 +89,7 @@ public class LedActivity extends Activity {
     }
 
     private TextView text(float sp, int color, boolean bold) {
-        TextView t = new TextView(this);
+        TextView t = new ZhText(this);
         t.setTextSize(sp);
         t.setTextColor(color);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);

@@ -219,7 +219,7 @@ public class TvControlService extends Service {
         b.setLargeIcon(android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.zh_logo));
         b.setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(UiKit.noEmoji(title.isEmpty() ? "📺 " + name : title))
-                .setContentText(sub.isEmpty() ? "ZH Play" : sub)
+                .setContentText(UiKit.noEmoji(sub.isEmpty() ? "ZH Play" : sub))
                 .setContentIntent(PendingIntent.getActivity(this, 1, open, f))
                 .setOngoing(true)
                 .setShowWhen(false)

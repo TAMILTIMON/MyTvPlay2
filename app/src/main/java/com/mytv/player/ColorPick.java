@@ -213,7 +213,7 @@ final class ColorPick {
     }
 
     private static android.widget.TextView label(Activity a, String s) {
-        android.widget.TextView t = new android.widget.TextView(a);
+        android.widget.TextView t = new ZhText(a);
         t.setText(s.toUpperCase(java.util.Locale.getDefault()));
         t.setTextSize(11);
         t.setTextColor(Ui.DIM);

@@ -259,10 +259,10 @@ public class TorrentManagerActivity extends Activity {
     private void draw(String err) {
         if (list == null) return;
         long down = settings.optLong("speedDown"), up = settings.optLong("speedUp"), free = settings.optLong("free", -1);
-        stats.setText((onTv ? "📺 TV  ·  " : "") + "↓ " + SeedrApi.fmtBytes(down) + "/s   ↑ " + SeedrApi.fmtBytes(up) + "/s"
+        stats.setText((onTv ? "TV  ·  " : "") + "↓ " + SeedrApi.fmtBytes(down) + "/s   ↑ " + SeedrApi.fmtBytes(up) + "/s"
                 + (free >= 0 ? "   ·   " + SeedrApi.fmtBytes(free) + " " + T.t("free") : "")
-                + (settings.optBoolean("night") ? "   ·   🌙" : "") + (settings.optBoolean("wifi") ? "   ·   Wi-Fi" : "")
-                + (settings.has("dht") ? "   ·   🔌 DHT " + settings.optLong("dht") : ""));
+                + (settings.optBoolean("night") ? "   ·   " + T.t("Night only") : "") + (settings.optBoolean("wifi") ? "   ·   " + T.t("Wi-Fi only") : "")
+                + (settings.has("dht") ? "   ·   DHT " + settings.optLong("dht") : ""));
         list.removeAllViews();
         if (err != null) {
             TextView e = Ui.text(this, 14, 0xFFE0A050, false);
@@ -517,17 +517,17 @@ public class TorrentManagerActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         long dht = c.optLong("dht");
         sb.append("NETWORK\n");
-        sb.append(dht >= 50 ? "✅ " : dht > 0 ? "🟡 " : "❌ ").append(T.t("DHT (finds peers without trackers)")).append(": ").append(dht).append(" ").append(T.t("nodes")).append('\n');
+        sb.append(dht >= 50 ? "✓ " : dht > 0 ? "● " : "✕ ").append(T.t("DHT (finds peers without trackers)")).append(": ").append(dht).append(" ").append(T.t("nodes")).append('\n');
         if (dht == 0) sb.append("   ").append(T.t("0 for minutes = this network blocks torrent traffic (UDP). Try other Wi-Fi / mobile data, or a VPN.")).append('\n');
-        if (!c.optString("net").isEmpty()) sb.append("📶 ").append(c.optString("net")).append('\n');
-        sb.append("🚀 ").append(T.t("Boost")).append(": ").append(T.t(c.optBoolean("boost", true) ? "On" : "Off")).append("\n\n");
+        if (!c.optString("net").isEmpty()) sb.append(T.t("Connection")).append(": ").append(c.optString("net")).append('\n');
+        sb.append(T.t("Boost")).append(": ").append(T.t(c.optBoolean("boost", true) ? "On" : "Off")).append("\n\n");
         sb.append("THIS TORRENT\n").append(c.optString("stage")).append('\n');
         if (!c.optBoolean("started")) {
             sb.append(T.t("Not connected yet (waiting in the queue, paused, or starting)."));
             return sb.toString();
         }
         int peers = c.optInt("peers"), seeds = c.optInt("seeds");
-        sb.append(peers > 0 ? "✅ " : "⏳ ").append(peers).append(" ").append(T.t("peers connected")).append(" (").append(seeds).append(" ").append(T.t("seeds")).append(")");
+        sb.append(peers > 0 ? "✓ " : "○ ").append(peers).append(" ").append(T.t("peers connected")).append(" (").append(seeds).append(" ").append(T.t("seeds")).append(")");
         sb.append("   ↓ ").append(SeedrApi.fmtBytes(c.optLong("down"))).append("/s  ↑ ").append(SeedrApi.fmtBytes(c.optLong("up"))).append("/s\n\n");
         JSONArray tr = c.optJSONArray("trackers");
         int working = 0, failed = 0, total = tr == null ? 0 : tr.length(), swarm = 0;
@@ -545,7 +545,7 @@ public class TorrentManagerActivity extends Activity {
             JSONObject t = tr.optJSONObject(i);
             if (t == null) continue;
             String st = t.optString("status");
-            sb.append("working".equals(st) ? "✅ " : "failed".equals(st) ? "❌ " : "asking…".equals(st) ? "🔄 " : "⏳ ");
+            sb.append("working".equals(st) ? "✓  " : "failed".equals(st) ? "✕  " : "asking…".equals(st) ? "●  " : "○  ");
             String url = t.optString("url");
             sb.append(url.replaceAll("^[a-z]+://", "").replaceAll("/announce.*$", ""));
             if (t.has("seeds")) sb.append("  ·  ").append(t.optInt("seeds")).append(" ").append(T.t("seeds")).append(" / ").append(t.optInt("leechers")).append(" ").append(T.t("peers"));
@@ -557,7 +557,7 @@ public class TorrentManagerActivity extends Activity {
         if (pl != null) for (int i = 0; i < pl.length() && i < 40; i++) {
             JSONObject p = pl.optJSONObject(i);
             if (p == null) continue;
-            sb.append("• ").append(p.optString("ip"));
+            sb.append("•  ").append(p.optString("ip"));
             if (!p.optString("client").isEmpty()) sb.append("  ").append(p.optString("client"));
             sb.append("  ↓ ").append(SeedrApi.fmtBytes(p.optLong("down"))).append("/s");
             if (p.has("progress")) sb.append(String.format(Locale.US, "  · %.0f%%", p.optDouble("progress") * 100));
@@ -679,7 +679,7 @@ public class TorrentManagerActivity extends Activity {
         LinearLayout lb = new LinearLayout(this);
         lb.setOrientation(LinearLayout.VERTICAL);
         for (Object[] f : files) {
-            CheckBox cb = new CheckBox(this);
+            CheckBox cb = new ZhCheck(this);
             String path = (String) f[1];
             long size = (Long) f[2], done = (Long) f[3];
             cb.setText(path.substring(path.lastIndexOf('/') + 1) + "\n" + SeedrApi.fmtBytes(size)
@@ -1038,7 +1038,7 @@ public class TorrentManagerActivity extends Activity {
         LinearLayout lb = new LinearLayout(this);
         lb.setOrientation(LinearLayout.VERTICAL);
         for (Object[] f : files) {
-            CheckBox cb = new CheckBox(this);
+            CheckBox cb = new ZhCheck(this);
             String p = (String) f[1];
             cb.setText(p.substring(p.lastIndexOf('/') + 1) + "\n" + SeedrApi.fmtBytes((Long) f[2]));
             cb.setTextColor(Ui.TEXT);
@@ -1052,11 +1052,11 @@ public class TorrentManagerActivity extends Activity {
         sv.addView(lb);
         box.addView(sv, new LinearLayout.LayoutParams(-1, dp(260)));
         box.addView(sum);
-        final CheckBox paused = new CheckBox(this);
+        final CheckBox paused = new ZhCheck(this);
         paused.setText(T.t("Add paused (start it later)"));
         paused.setTextColor(Ui.TEXT);
         box.addView(paused);
-        final CheckBox toTv = new CheckBox(this);
+        final CheckBox toTv = new ZhCheck(this);
         toTv.setText(T.t("Download on the TV instead of this phone"));
         toTv.setTextColor(Ui.TEXT);
         toTv.setChecked(onTv);

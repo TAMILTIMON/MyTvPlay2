@@ -66,8 +66,8 @@ public class RemoteService extends Service {
                 b = new Notification.Builder(this);
             }
             Notification n = b.setSmallIcon(android.R.drawable.ic_media_play)
-                    .setContentTitle("ZH Play")
-                    .setContentText("Phone remote: http://" + Net.ip() + ":" + PORT)
+                    .setContentTitle(UiKit.noEmoji("ZH Play"))
+                    .setContentText(UiKit.noEmoji("Phone remote: http://" + Net.ip() + ":" + PORT))
                     .setOngoing(true)
                     .build();
             if (Build.VERSION.SDK_INT >= 34) {
