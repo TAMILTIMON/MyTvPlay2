@@ -279,6 +279,9 @@ public class WebServer extends NanoHTTPD {
                     TorrentDownloads.recheck(val(p, "src"));
                     return msg("Checking the downloaded data…");
 
+                case "/dlconn":
+                    return json(TorrentDownloads.connections(val(p, "src")).toString());
+
                 case "/dlboost":
                     TorrentDownloads.boost(val(p, "src"));
                     return msg("🚀 Looking for more peers…");

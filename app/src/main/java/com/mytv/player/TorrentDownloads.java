@@ -45,6 +45,8 @@ public final class TorrentDownloads {
         public String error = "";
         boolean seeding;                       // finished, still sharing
         long lastBoost;                        // 🚀 last time more peers were looked for
+        boolean needMeta;                      // a magnet added like BitTorrent does: info still coming from peers
+        long metaSince;
 
         /** Downloading / Seeding / Finished / Paused / Queued / Waiting — for the filter tabs. */
         public String kind() {
@@ -300,6 +302,221 @@ public final class TorrentDownloads {
         save();
     }
 
+    // ------------------------------------------------------------------ magnets the BitTorrent way
+
+    /**
+     * Adds a magnet straight into the session and keeps it there (like BitTorrent / µTorrent): it stays
+     * connected and collects peers until the info arrives — no 2-minute try that starts from zero again.
+     * Peers and trackers can be watched meanwhile (🔌 Connections). False = not possible here (old way then).
+     */
+    private static boolean addMagnetLive(Dl d, SessionManager s, File dir) {
+        String hex = TorrentPlaylist.btih(d.src);
+        if (hex.isEmpty()) return false;
+        try {
+            File tdir = new File(dir, hex);
+            //noinspection ResultOfMethodCallIgnored
+            tdir.mkdirs();
+            Object h = Class.forName("org.libtorrent4j.Sha1Hash").getConstructor(String.class).newInstance(hex);
+            java.lang.reflect.Method find = s.getClass().getMethod("find", h.getClass());
+            TorrentHandle th = (TorrentHandle) find.invoke(s, h);
+            if (th == null || !th.isValid()) {
+                String m = boostOn() ? TrackerList.boostMagnet(app, d.src) : d.src;
+                boolean added = false;
+                for (java.lang.reflect.Method mm : s.getClass().getMethods()) {
+                    if (!mm.getName().equals("download")) continue;
+                    Class<?>[] pt = mm.getParameterTypes();
+                    if (pt.length == 3 && pt[0] == String.class && pt[1] == File.class) {
+                        mm.invoke(s, m, tdir, pt[2].getConstructor().newInstance());
+                        added = true;
+                        break;
+                    }
+                    if (pt.length == 2 && pt[0] == String.class && pt[1] == File.class) {
+                        mm.invoke(s, m, tdir);
+                        added = true;
+                        break;
+                    }
+                }
+                if (!added) return false;
+                for (int k = 0; k < 100 && (th == null || !th.isValid()); k++) {
+                    Thread.sleep(100);
+                    th = (TorrentHandle) find.invoke(s, h);
+                }
+            }
+            if (th == null || !th.isValid()) return false;
+            th.unsetFlags(TorrentFlags.AUTO_MANAGED);
+            th.resume();
+            d.hash = hex;
+            d.th = th;
+            d.needMeta = true;
+            d.metaSince = System.currentTimeMillis();
+            d.error = "";
+            d.state = "Finding peers…";
+            Store.putBool("tkeep_" + hex, true);
+            if (boostOn()) boostNow(d);
+            save();
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** The info came in: save it, choose the files, go on downloading. False = still waiting. */
+    private static boolean metadataStep(Dl d) {
+        TorrentInfo ti = null;
+        try {
+            ti = d.th.torrentFile();
+        } catch (Throwable ignored) {
+        }
+        if (ti == null) {
+            int peers = 0, seeds = 0;
+            try {
+                TorrentStatus st = d.th.status();
+                peers = st.numPeers();
+                seeds = st.numSeeds();
+            } catch (Throwable ignored) {
+            }
+            d.peers = peers;
+            d.seeds = seeds;
+            long mins = (System.currentTimeMillis() - d.metaSince) / 60000;
+            d.state = (peers == 0 ? "Finding peers…" : "Getting torrent info from " + peers + " peers…")
+                    + " · DHT " + dhtNodes() + " nodes" + (mins > 0 ? " · " + mins + " min" : "");
+            if (boostOn() && peers < 5 && System.currentTimeMillis() - d.lastBoost > 90 * 1000L) boostNow(d);
+            return false;
+        }
+        try {                                                     // keep the info: restarts open it at once
+            Object data = TorrentInfo.class.getMethod("bencode").invoke(ti);
+            if (data instanceof byte[]) {
+                File mf = new File(TorrentEngine.get(app).folder(), d.hash + ".torrent");
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(mf)) {
+                    o.write((byte[]) data);
+                }
+                Store.putStr("tmeta_" + Integer.toHexString(d.src.trim().hashCode()), mf.getAbsolutePath());
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            FileStorage fs = ti.files();
+            Priority[] pr = priorities(fs, d.files);
+            d.th.prioritizeFiles(pr);
+            long want = 0;
+            for (int i = 0; i < fs.numFiles(); i++) if (pr[i] != Priority.IGNORE) want += fs.fileSize(i);
+            d.size = want;
+            d.name = ti.name();
+        } catch (Throwable ignored) {
+        }
+        d.needMeta = false;
+        save();
+        return true;
+    }
+
+    /** How many DHT computers the session knows (0 for long = the network blocks torrent traffic). */
+    static long dhtNodes() {
+        try {
+            return num(TorrentEngine.get(app).sessionForDownloads(), "dhtNodes");
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    // ------------------------------------------------------------------ 🔌 connections (what is connected)
+
+    /** Network, trackers and peers of one torrent — so you can see whether anything is connected. */
+    public static JSONObject connections(String src) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("dht", dhtNodes());
+            o.put("net", netType());
+            o.put("boost", boostOn());
+            Dl d = get(src);
+            if (d == null) return o.put("stage", "Not in the list");
+            o.put("stage", d.th == null ? (d.paused ? "Paused" : d.done ? "Finished" : d.state) : d.needMeta ? "Getting torrent info" : d.state);
+            TorrentHandle th = d.th;
+            if (th == null || !th.isValid()) return o.put("started", false);
+            o.put("started", true);
+            try {
+                TorrentStatus st = th.status();
+                o.put("peers", st.numPeers()).put("seeds", st.numSeeds()).put("down", st.downloadPayloadRate())
+                        .put("up", num(st, "uploadPayloadRate"));
+            } catch (Throwable ignored) {
+            }
+            JSONArray tr = new JSONArray();
+            Object list = get(th, "trackers");
+            if (list instanceof Iterable) for (Object e : (Iterable<?>) list) {
+                JSONObject t = new JSONObject().put("url", String.valueOf(get(e, "url")));
+                Object ep = null;
+                Object eps = get(e, "endpoints");
+                if (eps instanceof java.util.List && !((java.util.List<?>) eps).isEmpty()) ep = ((java.util.List<?>) eps).get(0);
+                Object ih = ep == null ? null : first(ep, "infohashV1", "infoHashV1", "v1");
+                Object src2 = ih != null ? ih : ep;
+                if (src2 != null) {
+                    Object working = first(src2, "isWorking", "working");
+                    Object updating = first(src2, "updating", "isUpdating");
+                    Object fails = first(src2, "fails");
+                    Object msg = first(src2, "message");
+                    Object sc = first(src2, "scrapeComplete");
+                    Object si = first(src2, "scrapeIncomplete");
+                    String status = Boolean.TRUE.equals(updating) ? "asking…"
+                            : Boolean.TRUE.equals(working) ? "working"
+                            : fails instanceof Number && ((Number) fails).intValue() > 0 ? "failed" : "waiting";
+                    t.put("status", status);
+                    if (msg != null && !String.valueOf(msg).isEmpty()) t.put("msg", String.valueOf(msg));
+                    if (sc instanceof Number && ((Number) sc).intValue() >= 0) t.put("seeds", ((Number) sc).intValue());
+                    if (si instanceof Number && ((Number) si).intValue() >= 0) t.put("leechers", ((Number) si).intValue());
+                } else t.put("status", "waiting");
+                tr.put(t);
+            }
+            o.put("trackers", tr);
+            JSONArray pa = new JSONArray();
+            Object peers = get(th, "peerInfo");
+            if (peers instanceof Iterable) for (Object pi : (Iterable<?>) peers) {
+                JSONObject p = new JSONObject();
+                p.put("ip", String.valueOf(first(pi, "ip", "address")));
+                Object client = first(pi, "client");
+                if (client != null) p.put("client", String.valueOf(client));
+                Object dn = first(pi, "downSpeed", "payloadDownSpeed");
+                Object upv = first(pi, "upSpeed", "payloadUpSpeed");
+                Object pr = first(pi, "progress");
+                if (dn instanceof Number) p.put("down", ((Number) dn).longValue());
+                if (upv instanceof Number) p.put("up", ((Number) upv).longValue());
+                if (pr instanceof Number) p.put("progress", ((Number) pr).floatValue());
+                pa.put(p);
+                if (pa.length() >= 60) break;
+            }
+            o.put("peerList", pa);
+        } catch (Throwable ignored) {
+        }
+        return o;
+    }
+
+    private static String netType() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return "";
+            //noinspection deprecation
+            android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
+            if (ni == null || !ni.isConnected()) return "No internet";
+            return cm.isActiveNetworkMetered() ? "Mobile data" : "Wi-Fi";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static Object get(Object o, String m) {
+        try {
+            return o.getClass().getMethod(m).invoke(o);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Object first(Object o, String... names) {
+        for (String n : names) {
+            Object v = get(o, n);
+            if (v != null) return v;
+        }
+        return null;
+    }
+
     /** 🚀 The user's "Boost" button: more trackers and ask everyone again, right now. */
     public static synchronized void boost(String src) {
         Dl d = list.get(src);
@@ -469,6 +686,10 @@ public final class TorrentDownloads {
                         continue;
                     }
                     d.th.resume();
+                    if (d.needMeta && !metadataStep(d)) {               // still getting the info from peers
+                        active.add(d);
+                        continue;
+                    }
                     TorrentStatus st = d.th.status();
                     d.progress = st.progress();
                     d.rate = st.downloadPayloadRate();
@@ -487,7 +708,7 @@ public final class TorrentDownloads {
                     active.add(d);
                     d.state = st.state() == TorrentStatus.State.CHECKING_FILES ? "Checking saved data…"
                             : String.format(Locale.US, "%.1f%% · %.1f MB/s · %d peers", d.progress * 100, d.rate / 1048576f, st.numPeers());
-                    if (st.isFinished() || d.progress >= 0.999f) finish(d);
+                    if (!d.needMeta && (st.isFinished() || d.progress >= 0.999f)) finish(d);
                 }
                 totalDown = down;
                 totalUp = upAll;
@@ -580,6 +801,7 @@ public final class TorrentDownloads {
             String key = "tmeta_" + Integer.toHexString(d.src.trim().hashCode());
             File saved = new File(Store.getStr(key, "/nonexistent"));
             TorrentInfo ti;
+            if (!saved.exists() && d.src.startsWith("magnet:") && addMagnetLive(d, s, dir)) return;   // like BitTorrent
             if (saved.exists()) ti = new TorrentInfo(saved);
             else if (d.src.startsWith("magnet:")) {
                 String m = boostOn() ? TrackerList.boostMagnet(app, d.src) : d.src;   // more trackers = info sooner
@@ -691,6 +913,7 @@ public final class TorrentDownloads {
     public static JSONObject settingsJson() throws Exception {
         return new JSONObject().put("night", nightOnly()).put("max", maxActive()).put("down", downLimitKb()).put("up", upLimitKb())
                 .put("wifi", wifiOnly()).put("seed", seedAfter()).put("ratio", seedRatio()).put("boost", boostOn())
+                .put("dht", app == null ? 0 : dhtNodes())
                 .put("free", app == null ? -1 : freeSpace(app)).put("speedDown", totalDown).put("speedUp", totalUp);
     }
 

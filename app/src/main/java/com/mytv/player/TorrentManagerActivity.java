@@ -261,7 +261,8 @@ public class TorrentManagerActivity extends Activity {
         long down = settings.optLong("speedDown"), up = settings.optLong("speedUp"), free = settings.optLong("free", -1);
         stats.setText((onTv ? "📺 TV  ·  " : "") + "↓ " + SeedrApi.fmtBytes(down) + "/s   ↑ " + SeedrApi.fmtBytes(up) + "/s"
                 + (free >= 0 ? "   ·   " + SeedrApi.fmtBytes(free) + " " + T.t("free") : "")
-                + (settings.optBoolean("night") ? "   ·   🌙" : "") + (settings.optBoolean("wifi") ? "   ·   Wi-Fi" : ""));
+                + (settings.optBoolean("night") ? "   ·   🌙" : "") + (settings.optBoolean("wifi") ? "   ·   Wi-Fi" : "")
+                + (settings.has("dht") ? "   ·   🔌 DHT " + settings.optLong("dht") : ""));
         list.removeAllViews();
         if (err != null) {
             TextView e = Ui.text(this, 14, 0xFFE0A050, false);
@@ -427,6 +428,8 @@ public class TorrentManagerActivity extends Activity {
             labels.add("📱→📺  " + T.t("Play on TV from this phone"));
             acts.add(() -> filesDialog(o, false));
         }
+        labels.add("🔌  " + T.t("Connections — peers, trackers, DHT"));
+        acts.add(() -> connections(o));
         if (!done) {
             labels.add("🚀  " + T.t("Boost — find more peers now"));
             acts.add(() -> act("/dlboost", src, null));
@@ -467,6 +470,101 @@ public class TorrentManagerActivity extends Activity {
                 }).setNegativeButton(T.t("Cancel"), null).show());
         new UiDialog(this).setTitle(o.optString("name")).setItems(labels.toArray(new String[0]), (d, w) -> acts.get(w).run())
                 .setNegativeButton(T.t("Close"), null).show();
+    }
+
+    /** 🔌 What is connected: the network (DHT), each tracker, each peer — refreshed every 2 s. */
+    private void connections(final JSONObject o) {
+        final String src = o.optString("src");
+        final TextView body = Ui.text(this, 13, Ui.TEXT, false);
+        body.setPadding(dp(20), dp(6), dp(20), dp(6));
+        body.setTextIsSelectable(true);
+        body.setText(T.t("Checking…"));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(body);
+        final boolean[] open = {true};
+        final android.app.Dialog d = new UiDialog(this).setTitle("🔌 " + o.optString("name")).setView(sv)
+                .setPositiveButton("🚀 " + T.t("Boost now"), (x, y) -> act("/dlboost", src, null))
+                .setNegativeButton(T.t("Close"), null).create();
+        d.setOnDismissListener(x -> open[0] = false);
+        d.show();
+        final Runnable[] tickR = new Runnable[1];
+        tickR[0] = () -> {
+            if (!open[0] || isFinishing()) return;
+            new Thread(() -> {
+                JSONObject c;
+                try {
+                    if (onTv) {
+                        HashMap<String, String> p = new HashMap<>();
+                        p.put("src", src);
+                        c = TvClient.post(tvIp(), "/dlconn", p);
+                    } else c = TorrentDownloads.connections(src);
+                } catch (Exception e) {
+                    c = new JSONObject();
+                }
+                final String text = connText(c);
+                main.post(() -> {
+                    if (!open[0]) return;
+                    body.setText(text);
+                    main.postDelayed(tickR[0], 2000);
+                });
+            }).start();
+        };
+        tickR[0].run();
+    }
+
+    /** The report in plain words. */
+    static String connText(JSONObject c) {
+        StringBuilder sb = new StringBuilder();
+        long dht = c.optLong("dht");
+        sb.append("NETWORK\n");
+        sb.append(dht >= 50 ? "✅ " : dht > 0 ? "🟡 " : "❌ ").append(T.t("DHT (finds peers without trackers)")).append(": ").append(dht).append(" ").append(T.t("nodes")).append('\n');
+        if (dht == 0) sb.append("   ").append(T.t("0 for minutes = this network blocks torrent traffic (UDP). Try other Wi-Fi / mobile data, or a VPN.")).append('\n');
+        if (!c.optString("net").isEmpty()) sb.append("📶 ").append(c.optString("net")).append('\n');
+        sb.append("🚀 ").append(T.t("Boost")).append(": ").append(T.t(c.optBoolean("boost", true) ? "On" : "Off")).append("\n\n");
+        sb.append("THIS TORRENT\n").append(c.optString("stage")).append('\n');
+        if (!c.optBoolean("started")) {
+            sb.append(T.t("Not connected yet (waiting in the queue, paused, or starting)."));
+            return sb.toString();
+        }
+        int peers = c.optInt("peers"), seeds = c.optInt("seeds");
+        sb.append(peers > 0 ? "✅ " : "⏳ ").append(peers).append(" ").append(T.t("peers connected")).append(" (").append(seeds).append(" ").append(T.t("seeds")).append(")");
+        sb.append("   ↓ ").append(SeedrApi.fmtBytes(c.optLong("down"))).append("/s  ↑ ").append(SeedrApi.fmtBytes(c.optLong("up"))).append("/s\n\n");
+        JSONArray tr = c.optJSONArray("trackers");
+        int working = 0, failed = 0, total = tr == null ? 0 : tr.length(), swarm = 0;
+        if (tr != null) for (int i = 0; i < tr.length(); i++) {
+            JSONObject t = tr.optJSONObject(i);
+            if (t == null) continue;
+            if ("working".equals(t.optString("status"))) working++;
+            if ("failed".equals(t.optString("status"))) failed++;
+            swarm = Math.max(swarm, t.optInt("seeds", 0));
+        }
+        sb.append("TRACKERS  ").append(working).append(" ").append(T.t("working")).append(" · ").append(failed).append(" ").append(T.t("failed")).append(" · ").append(total).append(" ").append(T.t("in all"));
+        if (swarm > 0) sb.append("\n").append(T.t("Trackers report up to")).append(" ").append(swarm).append(" ").append(T.t("seeds for this torrent"));
+        sb.append('\n');
+        if (tr != null) for (int i = 0; i < tr.length() && i < 25; i++) {
+            JSONObject t = tr.optJSONObject(i);
+            if (t == null) continue;
+            String st = t.optString("status");
+            sb.append("working".equals(st) ? "✅ " : "failed".equals(st) ? "❌ " : "asking…".equals(st) ? "🔄 " : "⏳ ");
+            String url = t.optString("url");
+            sb.append(url.replaceAll("^[a-z]+://", "").replaceAll("/announce.*$", ""));
+            if (t.has("seeds")) sb.append("  ·  ").append(t.optInt("seeds")).append(" ").append(T.t("seeds")).append(" / ").append(t.optInt("leechers")).append(" ").append(T.t("peers"));
+            if (t.has("msg") && "failed".equals(st)) sb.append("  (").append(t.optString("msg")).append(")");
+            sb.append('\n');
+        }
+        JSONArray pl = c.optJSONArray("peerList");
+        sb.append("\nPEERS  ").append(pl == null ? 0 : pl.length()).append('\n');
+        if (pl != null) for (int i = 0; i < pl.length() && i < 40; i++) {
+            JSONObject p = pl.optJSONObject(i);
+            if (p == null) continue;
+            sb.append("• ").append(p.optString("ip"));
+            if (!p.optString("client").isEmpty()) sb.append("  ").append(p.optString("client"));
+            sb.append("  ↓ ").append(SeedrApi.fmtBytes(p.optLong("down"))).append("/s");
+            if (p.has("progress")) sb.append(String.format(Locale.US, "  · %.0f%%", p.optDouble("progress") * 100));
+            sb.append('\n');
+        }
+        if (peers == 0 && dht > 0) sb.append("\n").append(T.t("No peers yet. If it stays 0 with trackers ✅ working and reporting 0 seeds, nobody is sharing this torrent right now — try another upload of the same movie."));
+        return sb.toString();
     }
 
     private void details(JSONObject o) {
