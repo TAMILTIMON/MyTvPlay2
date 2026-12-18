@@ -24,7 +24,7 @@ import java.util.Set;
  */
 public class BrowserSettingsActivity extends Activity {
     static final String EXTRA_SECTION = "section";
-    static final int SEC_GENERAL = 0, SEC_PRIVACY = 1, SEC_SITES = 2, SEC_HISTORY = 3, SEC_DOWNLOADS = 4, SEC_PRIVATE = 5, SEC_EXIT = 6, SEC_PASSWORDS = 7, SEC_ADVANCED = 8;
+    static final int SEC_GENERAL = 0, SEC_PRIVACY = 1, SEC_SITES = 2, SEC_HISTORY = 3, SEC_DOWNLOADS = 4, SEC_PRIVATE = 5, SEC_EXIT = 6, SEC_PASSWORDS = 7, SEC_ADVANCED = 8, SEC_RESET = 9;
     private static final int REQ_LIBRARY = 81;
 
     static void open(Activity a, int section) {
@@ -33,7 +33,7 @@ public class BrowserSettingsActivity extends Activity {
 
     private LinearLayout body;
     private ScrollView scroll;
-    private final View[] sections = new View[9];
+    private final View[] sections = new View[10];
     // ---- search the settings
     private EditText search;
     private String filter = "";
@@ -393,6 +393,10 @@ public class BrowserSettingsActivity extends Activity {
         toggle(T.t("Cookies & site data"), T.t("Logs you out of sites each time"), "b_exit_cookies", false, null);
         toggle(T.t("Cached files"), null, "b_exit_cache", false, null);
         toggle(T.t("Open tabs"), T.t("Start with a fresh tab next time"), "b_exit_tabs", false, null);
+        // ── Reset (keeps bookmarks, history, passwords…)
+        section(SEC_RESET, "refresh-cw", T.t("Reset"));
+        row(T.t("Reset browser settings"), T.t("Back to how the browser came — bookmarks, history and passwords are kept"), null, v -> resetDialog());
+
         applyFilter();
         scroll.post(() -> scroll.scrollTo(0, y));
     }
@@ -420,6 +424,50 @@ public class BrowserSettingsActivity extends Activity {
     }
 
     private static final long HOUR = 3600_000L;
+
+    /** Every switch / choice of the browser (not your data). Removed = back to its default. */
+    static final String[] SETTING_KEYS = {
+            "b_apps", "b_audio", "b_bgplay", "b_cookies", "b_dark", "b_desktop", "b_dl_ask", "b_dl_own", "b_dl_wifi", "b_dnt",
+            "b_engine", "b_eq", "b_exit_cache", "b_exit_cookies", "b_exit_hist", "b_exit_tabs", "b_home", "b_img", "b_js", "b_mic",
+            "b_night", "b_night_lvl", "b_pip", "b_popups", "b_priv_secure", "b_private", "b_reader_size", "b_reader_theme",
+            "b_restore", "b_safe", "b_saver", "b_scripts_on", "b_swipe_tabs", "b_sync_auto", "b_tab_groups", "b_textzoom",
+            "b_tr_lang", "b_appmode", "shield_on", "shield_yt", "shield_off", "af_pause", "af_resume"};
+    static final String[] LOOK_KEYS = {"bl_accent", "bl_anim", "bl_bg", "bl_blur", "bl_custom_grad", "bl_dim", "bl_engine", "bl_glass",
+            "bl_show_clock", "bl_show_recent", "bl_show_shortcuts", "bl_show_stats"};
+
+    /** Reset: settings back to default. Bookmarks, history, saved passwords, saved pages, downloads, user scripts,
+     *  open tabs and the private-tabs lock are never touched. */
+    private void resetDialog() {
+        final String[] items = {T.t("Browser settings (search engine, home page, text size, every switch)"),
+                T.t("Site permissions & autoplay (every site asks again)"),
+                T.t("Cached pictures and files"),
+                T.t("Start page look (background, colours)"),
+                T.t("Cookies and site data (logs you out of sites)")};
+        final boolean[] on = {true, true, true, false, false};
+        new UiDialog(this).setTitle(T.t("Reset browser settings"))
+                .setMultiChoiceItems(items, on, (d, w, c) -> on[w] = c)
+                .setPositiveButton(T.t("Reset"), (d, w) -> {
+                    if (on[0]) for (String k : SETTING_KEYS) Store.remove(k);
+                    if (on[1]) for (String h : new ArrayList<>(SiteSettings.sites())) SiteSettings.reset(h);
+                    if (on[2]) {
+                        try {
+                            new android.webkit.WebView(this).clearCache(true);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (on[3]) for (String k : LOOK_KEYS) Store.remove(k);
+                    if (on[4]) {
+                        android.webkit.CookieManager.getInstance().removeAllCookies(null);
+                        android.webkit.CookieManager.getInstance().flush();
+                        android.webkit.WebStorage.getInstance().deleteAllData();
+                    }
+                    new UiDialog(this).setTitle(T.t("Browser settings reset"))
+                            .setMessage(T.t("Kept: bookmarks, history, saved passwords, saved pages, downloads, user scripts, open tabs and the private tabs lock.")
+                                    + "\n\n" + T.t("Reload open pages to use the new settings."))
+                            .setPositiveButton(T.t("OK"), null).show();
+                    draw();
+                }).setNegativeButton(T.t("Cancel"), null).show();
+    }
 
     private void clearDialog() {
         final String[] ranges = {T.t("Last hour"), T.t("Last 24 hours"), T.t("Last 7 days"), T.t("Last 4 weeks"), T.t("All time")};

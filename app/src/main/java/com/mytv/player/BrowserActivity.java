@@ -693,7 +693,10 @@ public class BrowserActivity extends AppCompatActivity {
             main.postDelayed(() -> moveTaskToBack(true), 1200);
         }
         pagePlaying = playing;
-        if (playing) ZhAudioFocus.playing(this, "browser", browserFocus, false);   // calls / other apps pause it
+        // ownsFocus = true: the WebView asks Android for audio focus itself when sound plays. A second request from
+        // ZH Play here knocked the page's own focus out → YouTube paused right after "Tap to unmute".
+        // Other apps still pause the page (WebView's own focus); calls are still caught by the call watcher.
+        if (playing) ZhAudioFocus.playing(this, "browser", browserFocus, true);
         else ZhAudioFocus.paused("browser");
         if (eqFab != null) eqFab.setVisibility(has && Store.getBool("b_eq", true) && customView == null ? View.VISIBLE : View.GONE);
         if (lockBtn != null) lockBtn.setVisibility(customView != null ? View.VISIBLE : View.GONE);
@@ -3946,7 +3949,7 @@ public class BrowserActivity extends AppCompatActivity {
             @Override
             public void framePlaying(boolean playing) {                 // embedded players (iframes) too
                 main.post(() -> {
-                    if (playing) ZhAudioFocus.playing(BrowserActivity.this, "browser-frames", browserFocus, false);
+                    if (playing) ZhAudioFocus.playing(BrowserActivity.this, "browser-frames", browserFocus, true);   // WebView holds focus itself
                     else ZhAudioFocus.paused("browser-frames");
                 });
             }
@@ -4885,6 +4888,7 @@ public class BrowserActivity extends AppCompatActivity {
             if (imgOn.contains(t)) t.getSettings().setBlockNetworkImage(false);   // "Load images" on this tab
         }
         BrowserExtras.applyNight(this);
+        if (appMode && !Store.getBool("b_appmode", false)) setAppMode(false, false);   // settings were reset
         updateVpnBar();
         resumeMediaForPip();
     }

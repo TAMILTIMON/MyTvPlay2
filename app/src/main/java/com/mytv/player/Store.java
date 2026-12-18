@@ -680,6 +680,15 @@ public class Store {
         }
     }
 
+    /** Forget one setting: the next read gets its default again (Browser settings → Reset). */
+    public static void remove(String k) {
+        if (setPrefs == null || k == null) return;
+        synchronized (secretCache) {
+            secretCache.remove(k);
+        }
+        setPrefs.edit().remove(k).apply();
+    }
+
     public static boolean getBool(String k, boolean d) {
         return setPrefs == null ? d : setPrefs.getBoolean(k, d);
     }
