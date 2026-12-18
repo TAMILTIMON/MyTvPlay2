@@ -2768,7 +2768,7 @@ public class BrowserActivity extends AppCompatActivity {
                 {"§", T.t("Settings")},
                 {26, T.t("Browser settings"), T.t("Search engine, cookies, site data, downloads, history, clear on exit"), -1, false},
                 {"§", T.t("Page view")},
-                {-9, T.t("App mode"), T.t(tv ? "Page only, full screen — Menu key leaves" : "Page only, full screen — Volume up then down leaves"), appMode ? 1 : 0, false},
+                {-9, T.t("App mode"), T.t(tv ? "Page only, full screen — Menu key leaves" : "Page only, full screen — swipe down from the top to leave"), appMode ? 1 : 0, false},
                 {13, T.t("Desktop site"), T.t(desk ? "On — computer version of sites" : "Off"), desk ? 1 : 0, false},
                 {24, T.t("Add to Home screen"), T.t("This page as an app icon"), -1, false},
                 {"§", T.t("Listening & Viewing")},
@@ -4908,9 +4908,44 @@ public class BrowserActivity extends AppCompatActivity {
 
     // ================================================================ App mode: the page alone, full screen
     private boolean appMode;
-    private int lastVolKey;
-    private boolean imeHooked;
-    private long lastVolAt;
+    private boolean imeHooked, barsHooked;
+    private long appModeSince;
+    private TextView exitPill;
+    private final Runnable hidePill = () -> {
+        if (exitPill != null) exitPill.animate().alpha(0f).setDuration(200).withEndAction(() -> {
+            if (exitPill != null) exitPill.setVisibility(View.GONE);
+        }).start();
+        if (appMode && !tv && customView == null) ZhFullscreen.enter(this);
+    };
+
+    /** App mode: swiping down from the top shows the phone's bars — and this "Exit App mode" button for a few seconds. */
+    private void showExitPill() {
+        if (!appMode || tv || customView != null) return;
+        if (SystemClock.elapsedRealtime() - appModeSince < 1000) return;   // the bars hiding as App mode starts
+        if (exitPill == null) {
+            exitPill = Ui.text(this, 14, Color.WHITE, true);
+            exitPill.setText(T.t("Exit App mode"));
+            exitPill.setCompoundDrawablesWithIntrinsicBounds(new UiKit.Icon(this, "x", 16, Color.WHITE), null, null, null);
+            exitPill.setCompoundDrawablePadding(Ui.dp(this, 6));
+            exitPill.setGravity(Gravity.CENTER);
+            exitPill.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 10));
+            exitPill.setBackground(Ui.gradient(this, 22));
+            exitPill.setElevation(Ui.dp(this, 8));
+            exitPill.setOnClickListener(v -> setAppMode(false, true));
+        }
+        if (exitPill.getParent() == null) {
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            lp.topMargin = Ui.dp(this, 56);                                 // just below the status bar
+            root.addView(exitPill, lp);
+        }
+        exitPill.bringToFront();
+        exitPill.setVisibility(View.VISIBLE);
+        exitPill.setAlpha(0f);
+        exitPill.animate().alpha(1f).setDuration(180).start();
+        main.removeCallbacks(hidePill);
+        main.postDelayed(hidePill, 4000);
+    }
 
     /** App mode: no address bar, no bottom bar, no system bars, fills beside the camera. Volume up + down leaves it. */
     private void setAppMode(boolean on, boolean announce) {
@@ -4925,6 +4960,10 @@ public class BrowserActivity extends AppCompatActivity {
         if (!tv && Build.VERSION.SDK_INT >= 30 && !imeHooked) {      // full screen: keep typed-in fields above the keyboard
             imeHooked = true;
             root.setOnApplyWindowInsetsListener((v, ins) -> {
+                try {
+                    if (appMode && ins.isVisible(android.view.WindowInsets.Type.statusBars())) main.post(this::showExitPill);
+                } catch (Throwable ignored) {
+                }
                 int kb = 0;
                 if (appMode && customView == null) {
                     try {
@@ -4936,6 +4975,19 @@ public class BrowserActivity extends AppCompatActivity {
                 return v.onApplyWindowInsets(ins);
             });
         }
+        if (!tv && Build.VERSION.SDK_INT < 30 && !barsHooked) {        // older Android: the bars came back = swiped down
+            barsHooked = true;
+            //noinspection deprecation
+            getWindow().getDecorView().setOnSystemUiVisibilityChangeListener(ui -> {
+                //noinspection deprecation
+                if (appMode && (ui & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) showExitPill();
+            });
+        }
+        if (on) appModeSince = SystemClock.elapsedRealtime();
+        else {
+            main.removeCallbacks(hidePill);
+            if (exitPill != null) exitPill.setVisibility(View.GONE);
+        }
         if (!on && mainColumn.getPaddingBottom() != 0) mainColumn.setPadding(0, 0, 0, 0);
         if (!tv) {
             if (on) ZhFullscreen.enter(this);
@@ -4946,7 +4998,7 @@ public class BrowserActivity extends AppCompatActivity {
         }
         if (web != null) web.requestFocus();
         if (announce || on) UiKit.makeToast(this, T.t(on
-                ? (tv ? "App mode — press Menu (or Volume up then Volume down) to leave" : "App mode — press Volume up then Volume down to leave")
+                ? (tv ? "App mode — press Menu to leave" : "App mode — swipe down from the top, then tap Exit App mode")
                 : "App mode off"), Toast.LENGTH_LONG).show();
     }
 
@@ -4976,17 +5028,7 @@ public class BrowserActivity extends AppCompatActivity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         int code = e.getKeyCode();
         if (appMode && e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
-            if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
-                long now = SystemClock.elapsedRealtime();
-                if (lastVolKey != 0 && lastVolKey != code && now - lastVolAt < 2500) {   // Up then Down (or Down then Up)
-                    lastVolKey = 0;
-                    setAppMode(false, true);
-                } else {
-                    lastVolKey = code;
-                    lastVolAt = now;
-                }
-                return super.dispatchKeyEvent(e);                     // volume still changes (and comes back)
-            }
+            // (volume keys are left alone: they only change the volume)
             if (code == KeyEvent.KEYCODE_MENU) {                      // TV remote: Menu leaves App mode
                 setAppMode(false, true);
                 return true;
@@ -5066,7 +5108,7 @@ public class BrowserActivity extends AppCompatActivity {
         else if (bar.hasFocus() && tv) web.requestFocus();
         else if (web.canGoBack()) web.goBack();
         else if (appMode) new UiDialog(this).setTitle(T.t("Leave App mode?"))   // first page in App mode: don't just close
-                .setMessage(T.t("Tip: press Volume up and then Volume down to leave App mode any time."))
+                .setMessage(T.t(tv ? "Tip: press Menu to leave App mode any time." : "Tip: swipe down from the top of the screen and tap Exit App mode, any time."))
                 .setPositiveButton(T.t("Leave App mode"), (d, w) -> setAppMode(false, true))
                 .setNegativeButton(T.t("Close browser"), (d, w) -> super.onBackPressed())
                 .setNeutralButton(T.t("Stay"), null).show();
