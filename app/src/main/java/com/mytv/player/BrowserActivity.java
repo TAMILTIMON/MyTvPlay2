@@ -5197,6 +5197,41 @@ public class BrowserActivity extends AppCompatActivity {
                     systemBars();
                 }
             }
+            refitPage();
+        }
+    }
+
+    /**
+     * After full screen the page must fit the screen again: the phone turns back to portrait and the bars come back,
+     * but the WebView can keep the landscape width / zoom (YouTube then looks cut off or too wide).
+     * Re-lays out the screen and the page a few times while the rotation settles.
+     */
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        if (customView == null && !isInPictureInPictureMode()) refitPage();   // rotated: the page fits the new width
+    }
+
+    private void refitPage() {
+        final WebView w = web;
+        if (w == null) return;
+        final String js = "(function(){try{window.dispatchEvent(new Event('resize'));"
+                + "var d=document.documentElement;if(d.scrollWidth<=window.innerWidth+2&&window.scrollX)window.scrollTo(0,window.scrollY);"
+                + "}catch(e){}})();";
+        for (long delay : new long[]{120, 600, 1300}) {
+            main.postDelayed(() -> {
+                if (w != web || customView != null || isFinishing()) return;
+                try {
+                    root.requestApplyInsets();
+                    mainColumn.requestLayout();
+                    webBox.requestLayout();
+                    w.requestLayout();
+                    if (w.getScrollX() != 0) w.scrollTo(0, w.getScrollY());   // no sideways shift left from landscape
+                    for (int i = 0; i < 8 && w.zoomOut(); i++) ;             // back to the page's normal (fit) zoom
+                    w.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                }
+            }, delay);
         }
     }
 
