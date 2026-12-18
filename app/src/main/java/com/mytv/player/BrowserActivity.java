@@ -348,7 +348,8 @@ public class BrowserActivity extends AppCompatActivity {
         mainColumn.addView(findBar);
         if (bottomBar != null) mainColumn.addView(bottomBar);
         setContentView(root);
-        if (Store.getBool("b_appmode", false)) main.post(() -> setAppMode(true, false));   // App mode stays on until you leave it
+        if (Store.getBool("b_appmode", false)) main.post(() -> setAppMode(true, false));
+        watchAudioDevices();                                           // Bluetooth on / off: keep page sound alive   // App mode stays on until you leave it
 
         configure(web);
 
@@ -1443,6 +1444,10 @@ public class BrowserActivity extends AppCompatActivity {
 
             @android.webkit.JavascriptInterface
             public void eq(final String status) {
+                if ("stuck".equals(status)) {                      // the sound output could not be restarted
+                    main.post(() -> soundStuck(web));
+                    return;
+                }
                 if (!"blocked".equals(status)) return;
                 main.post(() -> {
                     String h = hosts.get(web);
@@ -1585,6 +1590,63 @@ public class BrowserActivity extends AppCompatActivity {
     /** Private tabs: no history / cache / restore; own cookies where WebView allows (Browser settings → Private tabs). */
     private final java.util.Set<WebView> privTabs = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<WebView, Boolean>());
     private Button tabsBtn;
+
+    // ---- sound through the page equalizer goes silent after a Bluetooth change
+    private Object audioDevCb;                                        // AudioDeviceCallback (Android 6+)
+    private final java.util.Set<WebView> stuckAsked = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<WebView, Boolean>());
+
+    /** Bluetooth / headphones connected or removed: restart the pages' sound output (it can die on a route change). */
+    private void watchAudioDevices() {
+        if (Build.VERSION.SDK_INT < 23 || audioDevCb != null) return;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            android.media.AudioDeviceCallback cb = new android.media.AudioDeviceCallback() {
+                @Override
+                public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] d) {
+                    kickPageSound();
+                }
+
+                @Override
+                public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] d) {
+                    kickPageSound();
+                }
+            };
+            am.registerAudioDeviceCallback(cb, main);
+            audioDevCb = cb;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void kickPageSound() {
+        main.postDelayed(() -> {
+            for (WebView t : tabs) {
+                try {
+                    t.evaluateJavascript("window.__zhEqKick&&window.__zhEqKick()", null);
+                } catch (Throwable ignored) {
+                }
+            }
+        }, 700);
+    }
+
+    /** The page's sound could not be brought back: offer a reload, or playing without the page equalizer. */
+    private void soundStuck(WebView w) {
+        if (w == null || isFinishing() || stuckAsked.contains(w)) return;
+        stuckAsked.add(w);
+        new UiDialog(this).setTitle(T.t("No sound from this page?"))
+                .setMessage(T.t("The sound stopped after an audio change (Bluetooth or a notification). Reload the page to bring it back. Turning off Page equalizer avoids this."))
+                .setPositiveButton(T.t("Reload page"), (d, x) -> {
+                    stuckAsked.remove(w);
+                    w.reload();
+                })
+                .setNeutralButton(T.t("Turn off equalizer"), (d, x) -> {
+                    Store.putBool("b_eq", false);
+                    String js = BrowserMedia.eqCall();
+                    for (WebView t : tabs) t.evaluateJavascript(js, null);
+                    stuckAsked.remove(w);
+                    w.reload();
+                })
+                .setNegativeButton(T.t("Not now"), null).show();
+    }
 
     /** Which tabs play sound right now (from each page). */
     private final java.util.Map<WebView, Boolean> tabPlaying = new java.util.WeakHashMap<>();
@@ -5255,6 +5317,14 @@ public class BrowserActivity extends AppCompatActivity {
         ZhAudioFocus.gone("browser-frames");
         micTab = null;
         ZhAudioFocus.selfCall(false);
+        if (audioDevCb != null && Build.VERSION.SDK_INT >= 23) {
+            try {
+                ((android.media.AudioManager) getSystemService(AUDIO_SERVICE))
+                        .unregisterAudioDeviceCallback((android.media.AudioDeviceCallback) audioDevCb);
+            } catch (Throwable ignored) {
+            }
+            audioDevCb = null;
+        }
 
         for (Bitmap b : thumbs.values()) {
             if (b != null && !b.isRecycled()) {
