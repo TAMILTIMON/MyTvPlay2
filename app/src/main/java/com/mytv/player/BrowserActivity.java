@@ -692,6 +692,8 @@ public class BrowserActivity extends AppCompatActivity {
             main.postDelayed(() -> moveTaskToBack(true), 1200);
         }
         pagePlaying = playing;
+        if (playing) ZhAudioFocus.playing(this, "browser", browserFocus, false);   // calls / other apps pause it
+        else ZhAudioFocus.paused("browser");
         if (eqFab != null) eqFab.setVisibility(has && Store.getBool("b_eq", true) && customView == null ? View.VISIBLE : View.GONE);
         if (lockBtn != null) lockBtn.setVisibility(customView != null ? View.VISIBLE : View.GONE);
         if (!Store.getBool("b_bgplay", true)) return;
@@ -3602,6 +3604,34 @@ public class BrowserActivity extends AppCompatActivity {
 
     private BrowserCast cast;
 
+    /** Calls / other apps' sound: pause every playing video / song in every tab and frame, continue them after. */
+    private final ZhAudioFocus.Player browserFocus = new ZhAudioFocus.Player() {
+        @Override
+        public void pause() {
+            mediaCmd("fpause");
+        }
+
+        @Override
+        public void resume() {
+            mediaCmd("fresume");
+        }
+
+        @Override
+        public void duck(boolean on) {
+            mediaCmd(on ? "duck" : "unduck");
+        }
+    };
+
+    private void mediaCmd(String c) {
+        BrowserCast.sendMediaCmd(c);                                       // frames (embedded players)
+        for (WebView t : tabs) {
+            try {
+                t.evaluateJavascript("window.__zhCmd&&window.__zhCmd('" + c + "')", null);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private BrowserCast castBridge() {
         if (cast == null) cast = new BrowserCast(this, new BrowserCast.Host() {
             @Override
@@ -3622,6 +3652,14 @@ public class BrowserActivity extends AppCompatActivity {
             @Override
             public String pageTitle() {
                 return web == null || web.getTitle() == null ? "" : web.getTitle();
+            }
+
+            @Override
+            public void framePlaying(boolean playing) {                 // embedded players (iframes) too
+                main.post(() -> {
+                    if (playing) ZhAudioFocus.playing(BrowserActivity.this, "browser-frames", browserFocus, false);
+                    else ZhAudioFocus.paused("browser-frames");
+                });
             }
         });
         return cast;
@@ -4628,6 +4666,8 @@ public class BrowserActivity extends AppCompatActivity {
         WgVpn.onChange = null;
         BrowserPlayService.control = null;
         BrowserPlayService.stop(this);
+        ZhAudioFocus.gone("browser");
+        ZhAudioFocus.gone("browser-frames");
 
         for (Bitmap b : thumbs.values()) {
             if (b != null && !b.isRecycled()) {

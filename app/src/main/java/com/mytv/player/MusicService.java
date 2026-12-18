@@ -216,7 +216,30 @@ public class MusicService extends Service implements MediaPlayer.OnCompletionLis
         }
     }
 
+    /** Calls (any calling app) pause the music too; it has its own audio focus for other apps. */
+    private final ZhAudioFocus.Player callHooks = new ZhAudioFocus.Player() {
+        @Override
+        public void pause() {
+            MusicService.this.pause();
+        }
+
+        @Override
+        public void resume() {
+            MusicService.this.resume();
+        }
+
+        @Override
+        public void duck(boolean on) {
+            // its own focus listener already makes it quieter
+        }
+    };
+
     private void changed() {
+        try {
+            if (playing()) ZhAudioFocus.playing(this, "music", callHooks, true);
+            else ZhAudioFocus.paused("music");
+        } catch (Throwable ignored) {
+        }
         List<Runnable> l;
         synchronized (listeners) {
             l = new ArrayList<>(listeners);
@@ -481,6 +504,7 @@ public class MusicService extends Service implements MediaPlayer.OnCompletionLis
     @Override
     public void onDestroy() {
         inst = null;
+        ZhAudioFocus.gone("music");
         try {
             unregisterReceiver(noisy);
         } catch (Exception ignored) {

@@ -42,6 +42,9 @@ final class BrowserCast {
 
         boolean isTv();
 
+        /** Media in a frame (embedded players too) started / stopped playing. Any thread. */
+        void framePlaying(boolean playing);
+
         /** The tab's title, e.g. "Ben 10: Alien Force S1 E1" (main thread). */
         String pageTitle();
     }
@@ -117,6 +120,26 @@ final class BrowserCast {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    // ------------------------------------------------------------------ calls / other apps (every frame)
+
+    private static volatile String mediaCmd = "0:";
+    private static int mediaSeq;
+
+    /** fpause / fresume / duck / unduck for the media in every frame (embedded players too). */
+    static synchronized void sendMediaCmd(String c) {
+        mediaCmd = (++mediaSeq) + ":" + c;
+    }
+
+    @JavascriptInterface
+    public String mediaCmd() {
+        return mediaCmd;
+    }
+
+    @JavascriptInterface
+    public void framePlaying(boolean p) {
+        host.framePlaying(p);
     }
 
     // ------------------------------------------------------------------ page → app (any thread)
@@ -519,6 +542,16 @@ final class BrowserCast {
             + "S.fns.push(function(s){if(!s&&self.state==='connected')self._go('disconnected')});res()})})};\n"
             + "Object.defineProperty(HTMLMediaElement.prototype,'remote',{configurable:true,enumerable:true,get:function(){return this.__zhRP||(this.__zhRP=new RP(this))}});"
             + "W.RemotePlayback=RP}}catch(e){}\n"
+            // ---------------- calls / other apps: this frame's media (embedded players too) pauses / continues / goes quieter
+            + "try{var zl=null,zw=null;setInterval(function(){var m=document.querySelectorAll('video,audio');if(!m.length)return;"
+            + "var pl=false;for(var i=0;i<m.length;i++){if(!m[i].paused&&!m[i].ended)pl=true;}"
+            + "if(pl!==zw){zw=pl;try{B.framePlaying(pl)}catch(e){}}"
+            + "var c='';try{c=B.mediaCmd()}catch(e){}var k=c.indexOf(':');if(k<0)return;var sq=c.substring(0,k);"
+            + "if(zl===null){zl=sq;return}if(sq===zl)return;zl=sq;var cm=c.substring(k+1);"
+            + "[].forEach.call(m,function(x){if(cm=='fpause'){if(!x.paused){x.__zhFP=1;x.pause();}}"
+            + "else if(cm=='fresume'){if(x.__zhFP){x.__zhFP=0;try{x.play()}catch(e){}}}"
+            + "else if(cm=='duck'){if(x.__zhV==null){x.__zhV=x.volume;x.volume=x.volume*0.3}}"
+            + "else if(cm=='unduck'){if(x.__zhV!=null){x.volume=x.__zhV;x.__zhV=null}}});},700)}catch(e){}\n"
             // ---------------- tell the page the Cast API is ready
             + "function ready(){if(W.__zhCastReady)return;var f=W.__onGCastApiAvailable;if(typeof f==='function'){W.__zhCastReady=1;try{f(true,'')}catch(e){}}}\n"
             + "ready();if(!W.__zhCastReady){var cb0;try{Object.defineProperty(W,'__onGCastApiAvailable',{configurable:true,get:function(){return cb0},"

@@ -38,6 +38,11 @@ public final class BrowserMedia {
                 + "document.addEventListener(t,function(e){rep();if(t=='play'||t=='playing')try{window.__zhEqAttach&&window.__zhEqAttach(e.target);}catch(x){}},true);});"
                 + "setInterval(rep,2000);rep();"
                 + "window.__zhCmd=function(c){var m=[].slice.call(document.querySelectorAll('video,audio'));"
+                // calls / other apps (ZhAudioFocus): pause everything playing and continue exactly those; quieter for a moment
+                + "if(c=='fpause'){m.forEach(function(x){if(!x.paused){x.__zhFP=1;x.pause();}});setTimeout(rep,300);return;}"
+                + "if(c=='fresume'){m.forEach(function(x){if(x.__zhFP){x.__zhFP=0;try{x.play();}catch(e){}}});setTimeout(rep,300);return;}"
+                + "if(c=='duck'){m.forEach(function(x){if(x.__zhV==null){x.__zhV=x.volume;x.volume=x.volume*0.3;}});return;}"
+                + "if(c=='unduck'){m.forEach(function(x){if(x.__zhV!=null){x.volume=x.__zhV;x.__zhV=null;}});return;}"
                 + "var v=m.filter(function(x){return !x.paused;})[0]||m[0];if(!v)return;"
                 + "if(c=='toggle'){if(v.paused)v.play();else v.pause();}else if(c=='play')v.play();else if(c=='pause')v.pause();"
                 + "else if(c=='fwd')v.currentTime=Math.min(v.duration||1e9,v.currentTime+10);else if(c=='back')v.currentTime=Math.max(0,v.currentTime-10);"

@@ -292,6 +292,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         handler.removeCallbacksAndMessages(null);
         if (Remote.player == this) Remote.player = null;
+        ZhAudioFocus.gone("player");
         resolveToken++;
         releaseEngine();
         if (torrentUsed && isFinishing() && Remote.player == null) TorrentEngine.get(this).stopAsync();
@@ -2339,11 +2340,35 @@ public class PlayerActivity extends AppCompatActivity {
         }, 4000);
     }
 
+    // ---- calls / other apps' sound (ZhAudioFocus): pause, continue after, quieter for a moment
+    private boolean focusDucked;
+    private final ZhAudioFocus.Player focusHooks = new ZhAudioFocus.Player() {
+        @Override
+        public void pause() {
+            if (mp != null && mp.isPlaying()) {
+                mp.pause();
+                osd(T.t("Paused — call or another app's sound"));
+            }
+        }
+
+        @Override
+        public void resume() {
+            if (mp != null && !mp.isPlaying() && !ended) mp.play();
+        }
+
+        @Override
+        public void duck(boolean on) {
+            focusDucked = on;
+            if (mp != null) mp.setVolume(muted ? 0 : on ? Math.max(1, volume * 3 / 10) : volume);
+        }
+    };
+
     private final MediaPlayer.EventListener events = new MediaPlayer.EventListener() {
         @Override
         public void onEvent(MediaPlayer.Event e) {
             switch (e.type) {
                 case MediaPlayer.Event.Playing:
+                    ZhAudioFocus.playing(PlayerActivity.this, "player", focusHooks, false);   // calls / other apps pause it
                     hideLoading();
                     handler.postDelayed(PlayerActivity.this::applyBoost, 300);
                     if (Store.getInt("hw", 0) == 1 && !swHintShown) {
@@ -2370,6 +2395,7 @@ public class PlayerActivity extends AppCompatActivity {
                     }, 800);
                     break;
                 case MediaPlayer.Event.Paused:
+                    ZhAudioFocus.paused("player");
                     showOverlay();
                     break;
                 case MediaPlayer.Event.Buffering:
@@ -2388,6 +2414,7 @@ public class PlayerActivity extends AppCompatActivity {
                     });
                     break;
                 case MediaPlayer.Event.EndReached:
+                    ZhAudioFocus.paused("player");
                     handler.post(new Runnable() {
                         @Override
                         public void run() {
@@ -2548,7 +2575,7 @@ public class PlayerActivity extends AppCompatActivity {
     // =====================================================================
     private void applyAudio() {
         if (mp == null) return;
-        mp.setVolume(muted ? 0 : volume);
+        mp.setVolume(muted ? 0 : focusDucked ? Math.max(1, volume * 3 / 10) : volume);
         mp.setRate(rate);
         mp.setAudioDelay(Store.getInt("adelay", 0) * 1000L);
         applyEq();

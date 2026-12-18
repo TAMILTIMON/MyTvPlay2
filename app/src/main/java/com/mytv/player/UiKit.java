@@ -281,7 +281,7 @@ public final class UiKit {
 
     // ================================================================== emoji → Lucide icon
     private static final String[][] EMOJI_ICON = {
-            {"🤝", "share-2"}, {"⚖", "sliders-horizontal"}, {"🐢", "gauge"}, {"⏸", "pause"}, {"⏳", "timer"},
+            {"📞", "phone"}, {"🤝", "share-2"}, {"⚖", "sliders-horizontal"}, {"🐢", "gauge"}, {"⏸", "pause"}, {"⏳", "timer"},
             {"☁", "cloud-download"}, {"📷", "camera"}, {"🛡", "shield"}, {"✗", "x"}, {"🟡", "circle"},
             {"👨", "users"}, {"👶", "users"}, {"🧑", "users"}, {"📁", "folder"}, {"📂", "folder-open"}, {"📊", "gauge"},
             {"🎬", "film"}, {"🖧", "network"}, {"🌐", "languages"}, {"🕘", "clock"}, {"🎵", "list-music"}, {"★", "star"},

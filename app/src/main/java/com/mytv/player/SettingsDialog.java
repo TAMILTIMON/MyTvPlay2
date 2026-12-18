@@ -84,6 +84,9 @@ public final class SettingsDialog {
                 "💡  " + T.t("LED strip") + ": " + LedSync.modeLabel(),
                 "🐞  " + T.t("Crash logs") + " (" + CrashLog.count() + ")",
                 "📺  " + T.t("TV profile (screen & memory)") + ": " + DeviceProfile.label(a),
+                "§" + T.t("Calls & other apps"),
+                "📞  " + T.t("Pause for calls & other apps' sound") + ": " + T.t(ZhAudioFocus.enabled() ? "On" : "Off"),
+                "▶  " + T.t("Continue after the call") + ": " + T.t(ZhAudioFocus.resumeAfter() ? "On" : "Off"),
                 T.t("ℹ  Phone remote address: http://") + Net.ip() + ":" + RemoteService.PORT};
         new UiDialog(a).setTitle(T.t("⚙  Settings")).setItems(items, new DialogInterface.OnClickListener() {
             @Override
@@ -289,6 +292,14 @@ public final class SettingsDialog {
                             PlayerActivity pl = Remote.player;
                             if (pl != null) pl.enhanceChanged();
                         });
+                        break;
+                    case 29:                                                // calls & other apps: pause
+                        Store.putBool("af_pause", !ZhAudioFocus.enabled());
+                        show(a);
+                        break;
+                    case 30:                                                // … and continue after the call
+                        Store.putBool("af_resume", !ZhAudioFocus.resumeAfter());
+                        show(a);
                         break;
                     default:
                         break;
