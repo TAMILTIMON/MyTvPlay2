@@ -1147,6 +1147,7 @@ public class BrowserActivity extends AppCompatActivity {
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         applyUa(web);
+        BrowserDesktop.attach(web);                                  // desktop site: computer-wide pages in every frame
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         BrowserPrefs.apply(web, privTabs.contains(web));          // Browser settings: cookies, JavaScript, pop-ups, text size…
@@ -1246,6 +1247,7 @@ public class BrowserActivity extends AppCompatActivity {
                 }
                 if (pr >= 70) injectMedia(v);
                 if (pr >= 10) BrowserCast.inject(v);                    // no-op when it's already there (document start)
+                if (pr >= 10) BrowserDesktop.inject(v);                 // desktop site (no-op when off / already there)
                 loading.setProgress(pr);
                 loading.setVisibility(pr >= 100 ? View.INVISIBLE : View.VISIBLE);
             }
@@ -2233,11 +2235,24 @@ public class BrowserActivity extends AppCompatActivity {
                 }).setNegativeButton(T.t("Cancel"), null).show();
     }
 
+    /** Phone or desktop site (BrowserDesktop: identity, client hints, computer-wide page — like Chrome). */
     private void applyUa(WebView w) {
-        WebSettings s = w.getSettings();
-        String ua = WebSettings.getDefaultUserAgent(this).replace("; wv", "");
-        if (Store.getBool("b_desktop", false)) ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36";
-        s.setUserAgentString(ua);
+        BrowserDesktop.apply(this, w);
+    }
+
+    /** Desktop site on / off: every tab gets it, this page reloads (like Chrome). */
+    private void toggleDesktop() {
+        boolean d = !BrowserDesktop.on();
+        BrowserDesktop.set(d);
+        for (WebView t : tabs) applyUa(t);
+        UiKit.makeToast(this, T.t(d ? "Desktop site: On" : "Desktop site: Off"), Toast.LENGTH_SHORT).show();
+        if (web != null) {
+            String u = web.getUrl();
+            if (u != null && u.startsWith("http") && !d) {
+                // back to the phone site: some sites sent us to their computer address (www.) — load the page again
+                web.loadUrl(u);
+            } else web.reload();
+        }
     }
 
     // =====================================================================
@@ -2482,11 +2497,7 @@ public class BrowserActivity extends AppCompatActivity {
                     findBar.setVisibility(View.VISIBLE);
                     findIn.requestFocus();
                 }},
-                {"monitor", T.t(desk ? "Mobile site" : "Desktop site"), (Runnable) () -> {
-                    Store.putBool("b_desktop", !desk);
-                    for (WebView t : tabs) applyUa(t);
-                    web.reload();
-                }},
+                {"monitor", T.t(desk ? "Mobile site" : "Desktop site"), (Runnable) this::toggleDesktop},
                 {"share-2", T.t("Share"), (Runnable) () -> {
                     if (cur == null || isStartPage(cur)) return;
                     startActivity(android.content.Intent.createChooser(new android.content.Intent(android.content.Intent.ACTION_SEND)
@@ -2600,6 +2611,9 @@ public class BrowserActivity extends AppCompatActivity {
         boolean site = host != null && !host.isEmpty() && !host.equals("tamilcastplay.local");
         boolean bm = cur != null && BrowserData.isBookmarked(cur);
         Object[][] sections = {
+                {"§", T.t("Page view")},
+                {13, T.t("Desktop site"), T.t(desk ? "On — computer version of sites" : "Off"), desk ? 1 : 0, false},
+                {24, T.t("Add to Home screen"), T.t("This page as an app icon"), -1, false},
                 {"§", T.t("Listening & Viewing")},
                 {23, T.t("Picture in Picture"), T.t("Floating video window — open now"), -1, false},
                 {-4, T.t("Automatic Picture in Picture"), T.t(pipAuto() ? "On — Home while a video plays" : "Off"), pipAuto() ? 1 : 0, false},
@@ -2614,10 +2628,8 @@ public class BrowserActivity extends AppCompatActivity {
                 {16, T.t("Videos on page"), found.isEmpty() ? null : found.size() + " " + T.t("found"), -1, false},
                 {7, T.t(bm ? "Remove bookmark" : "Add bookmark"), null, -1, false},
                 {14, T.t("Share"), null, -1, false},
-                {24, T.t("Add to Home screen"), T.t("Icon with a short name"), -1, false},
                 {21, T.t("Copy link"), null, -1, false},
                 {15, T.t("Open on TV"), tv ? null : Store.getStr("last_tv", ""), -1, false},
-                {13, T.t("Desktop site"), T.t(desk ? "On" : "Off"), desk ? 1 : 0, false},
                 {"§", T.t("Page tools")},
                 {27, T.t("Translate page"), T.t("Whole page into") + " " + BrowserTools.langName(BrowserTools.translateLang()), -1, false},
                 {43, T.t("Page info"), T.t("Secure?, certificate, cookies, trackers"), -1, false},
@@ -4125,46 +4137,103 @@ public class BrowserActivity extends AppCompatActivity {
         askShortcutName(url, pageTitle, name -> pinHomeShortcut(name, url));
     }
 
-    private void pinHomeShortcut(String name, String url) {
-        try {
-            Intent launch = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-            launch.setPackage(getPackageName());
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    /** The page's biggest app icon (apple-touch-icon / sized icons), like Chrome uses for home-screen icons. */
+    private static final String BEST_ICON_JS = "(function(){try{var best='',bs=0;var ls=document.querySelectorAll("
+            + "'link[rel~=apple-touch-icon],link[rel~=apple-touch-icon-precomposed],link[rel~=icon]');"
+            + "for(var i=0;i<ls.length;i++){var l=ls[i];var sz=0;var s=l.getAttribute('sizes')||'';var m=s.match(/(\\d+)x/);"
+            + "if(s=='any')sz=256;else if(m)sz=+m[1];else if((l.getAttribute('rel')||'').indexOf('apple')>=0)sz=180;else sz=32;"
+            + "if(/\\.svg(\\?|$)/i.test(l.href))continue;if(sz>bs){bs=sz;best=l.href;}}return best;}catch(e){return ''}})()";
 
+    private void pinHomeShortcut(final String name, final String url) {
+        if (tv) {
+            UiKit.makeToast(this, T.t("TV home screens don't take shortcuts — add a bookmark instead"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        UiKit.makeToast(this, T.t("Adding to Home screen…"), Toast.LENGTH_SHORT).show();
+        final Bitmap favicon = BrowserData.icon(this, url);
+        final WebView w = web;
+        if (w == null) {
+            buildAndPin(name, url, null, favicon);
+            return;
+        }
+        w.evaluateJavascript(BEST_ICON_JS, value -> {
+            String href = value == null ? "" : value.replaceAll("^\"|\"$", "").replace("\\/", "/");
+            if (!href.startsWith("http")) {
+                buildAndPin(name, url, null, favicon);
+                return;
+            }
+            new Thread(() -> {
+                Bitmap big = null;
+                try {
+                    byte[] data = Net.fetch(href, 2_000_000).data;
+                    big = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length);
+                } catch (Throwable ignored) {
+                }
+                final Bitmap fb = big;
+                main.post(() -> buildAndPin(name, url, fb, favicon));
+            }, "zh-shortcut-icon").start();
+        });
+    }
+
+    /** A round 192 px icon: the site's big icon, else its favicon, else a coloured letter. Then pin it. */
+    private void buildAndPin(String name, String url, Bitmap big, Bitmap favicon) {
+        Bitmap logo = big != null && big.getWidth() >= 48 ? big : favicon != null && !favicon.isRecycled() ? favicon : null;
+        int S = 192;
+        Bitmap out = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(out);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
+        if (logo != null) {
+            p.setColor(0xFFFFFFFF);
+            c.drawCircle(S / 2f, S / 2f, S / 2f, p);
+            float box = logo.getWidth() >= 96 ? S * 0.66f : S * 0.5f;           // small favicons stay crisp: drawn smaller
+            float sc = box / Math.max(logo.getWidth(), logo.getHeight());
+            float lw = logo.getWidth() * sc, lh = logo.getHeight() * sc;
+            c.drawBitmap(logo, null, new android.graphics.RectF((S - lw) / 2f, (S - lh) / 2f, (S + lw) / 2f, (S + lh) / 2f), p);
+        } else {
+            int[] colors = {0xFF2563EB, 0xFF16A34A, 0xFFDC2626, 0xFF9333EA, 0xFFEA580C, 0xFF0891B2, 0xFFDB2777, 0xFF4F46E5};
+            String host = Uri.parse(url).getHost();
+            p.setColor(colors[Math.abs((host == null ? url : host).hashCode()) % colors.length]);
+            c.drawCircle(S / 2f, S / 2f, S / 2f, p);
+            String letter = name.trim().isEmpty() ? "?" : name.trim().substring(0, 1).toUpperCase(java.util.Locale.ROOT);
+            p.setColor(0xFFFFFFFF);
+            p.setTextSize(S * 0.48f);
+            p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            p.setTextAlign(android.graphics.Paint.Align.CENTER);
+            android.graphics.Rect r = new android.graphics.Rect();
+            p.getTextBounds(letter, 0, letter.length(), r);
+            c.drawText(letter, S / 2f, S / 2f + r.height() / 2f, p);
+        }
+        pinNow(name, url, out);
+    }
+
+    private void pinNow(String name, String url, Bitmap icon) {
+        try {
+            // straight into ZH Browser (a new tab with this page), whatever the default browser is
+            Intent launch = new Intent(this, BrowserActivity.class).setAction(Intent.ACTION_VIEW).setData(Uri.parse(url))
+                    .putExtra(EXTRA_URL, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            String label = name.length() > 25 ? name.substring(0, 25) : name;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 android.content.pm.ShortcutManager sm = getSystemService(android.content.pm.ShortcutManager.class);
                 if (sm != null && sm.isRequestPinShortcutSupported()) {
                     String id = "zh_web_" + Integer.toHexString(url.hashCode());
-                    android.content.pm.ShortcutInfo.Builder b = new android.content.pm.ShortcutInfo.Builder(this, id)
-                            .setShortLabel(name.length() > 10 ? name.substring(0, 10) : name)
+                    android.content.pm.ShortcutInfo info = new android.content.pm.ShortcutInfo.Builder(this, id)
+                            .setShortLabel(label)
                             .setLongLabel(name)
-                            .setIntent(launch);
-                    // Prefer site favicon if we cached one
-                    Bitmap iconBmp = BrowserData.icon(this, url);
-                    if (iconBmp != null && !iconBmp.isRecycled()) {
-                        b.setIcon(android.graphics.drawable.Icon.createWithBitmap(iconBmp));
-                    } else {
-                        b.setIcon(android.graphics.drawable.Icon.createWithResource(this, getApplicationInfo().icon));
-                    }
-                    sm.requestPinShortcut(b.build(), null);
-                    UiKit.makeToast(this, "✓ " + T.t("Shortcut added") + ": " + name, Toast.LENGTH_SHORT).show();
+                            .setIcon(android.graphics.drawable.Icon.createWithBitmap(icon))
+                            .setIntent(launch)
+                            .build();
+                    sm.requestPinShortcut(info, null);                    // Android shows "Add to Home screen?"
                     return;
                 }
             }
-            // Legacy broadcast (pre-O / launchers that still accept it)
+            // older phones / launchers that still take the old way
             Intent add = new Intent("com.android.launcher.action.INSTALL_SHORTCUT");
             add.putExtra(Intent.EXTRA_SHORTCUT_INTENT, launch);
-            add.putExtra(Intent.EXTRA_SHORTCUT_NAME, name);
-            Bitmap iconBmp = BrowserData.icon(this, url);
-            if (iconBmp != null && !iconBmp.isRecycled()) {
-                add.putExtra(Intent.EXTRA_SHORTCUT_ICON, iconBmp);
-            } else {
-                add.putExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE,
-                        Intent.ShortcutIconResource.fromContext(this, getApplicationInfo().icon));
-            }
+            add.putExtra(Intent.EXTRA_SHORTCUT_NAME, label);
+            add.putExtra(Intent.EXTRA_SHORTCUT_ICON, icon);
             add.putExtra("duplicate", false);
             sendBroadcast(add);
-            UiKit.makeToast(this, "✓ " + T.t("Shortcut added") + ": " + name, Toast.LENGTH_SHORT).show();
+            UiKit.makeToast(this, T.t("Shortcut added") + ": " + name, Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             UiKit.makeToast(this, T.t("Can't add shortcut") + ": " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
