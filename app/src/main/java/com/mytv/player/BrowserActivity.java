@@ -2478,7 +2478,7 @@ public class BrowserActivity extends AppCompatActivity {
                         if (isStartPage(web.getUrl())) home();
                     });
                 }},
-                {"clock", T.t("History"), (Runnable) () -> showHistory()},
+                {"clock", T.t("History"), (Runnable) () -> library(0)},   // full screen: dates, weeks, months, choose several to delete
                 {"audio-lines", T.t("Background play") + ": " + T.t(Store.getBool("b_bgplay", true) ? "On" : "Off"), (Runnable) () -> {
                     Store.putBool("b_bgplay", !Store.getBool("b_bgplay", true));
                     UiKit.makeToast(this, T.t("Background play") + ": " + T.t(Store.getBool("b_bgplay", true) ? "On" : "Off")
@@ -2575,7 +2575,7 @@ public class BrowserActivity extends AppCompatActivity {
         };
 
         LinearLayout quick = new LinearLayout(this);
-        for (int i : new int[]{0, 25, 20, 6, 8}) {
+        for (int i : new int[]{0, 25, 20, 6, 8, 26}) {             // 26 = Browser settings, always one tap away
             final Runnable run = (Runnable) it[i][2];
             LinearLayout c = new LinearLayout(this);
             c.setOrientation(LinearLayout.VERTICAL);
@@ -2590,6 +2590,7 @@ public class BrowserActivity extends AppCompatActivity {
             String label = (String) it[i][1];
             if (i == 20) label = T.t("Tabs") + " (" + tabs.size() + ")";
             else if (i == 1) label = T.t(priv ? "Private: On" : "Private tab");
+            else if (i == 26) label = T.t("Settings");
             t.setText(label);
             t.setGravity(Gravity.CENTER);
             t.setSingleLine(true);
@@ -2611,6 +2612,8 @@ public class BrowserActivity extends AppCompatActivity {
         boolean site = host != null && !host.isEmpty() && !host.equals("tamilcastplay.local");
         boolean bm = cur != null && BrowserData.isBookmarked(cur);
         Object[][] sections = {
+                {"§", T.t("Settings")},
+                {26, T.t("Browser settings"), T.t("Search engine, cookies, site data, downloads, history, clear on exit"), -1, false},
                 {"§", T.t("Page view")},
                 {13, T.t("Desktop site"), T.t(desk ? "On — computer version of sites" : "Off"), desk ? 1 : 0, false},
                 {24, T.t("Add to Home screen"), T.t("This page as an app icon"), -1, false},
@@ -2655,7 +2658,6 @@ public class BrowserActivity extends AppCompatActivity {
                 {4, "VPN", WgVpn.status(this), -1, false},
                 {18, T.t("Clear data"), T.t("History, cookies, cache"), -1, true},
                 {"§", T.t("Browser")},
-                {26, T.t("Browser settings"), T.t("Search engine, cookies, site data, downloads, history, clear on exit"), -1, false},
                 {45, T.t("User scripts & styles"), BrowserScripts.countFor(hosts.get(web)) > 0
                         ? BrowserScripts.countFor(hosts.get(web)) + " " + T.t("running on this site") : T.t("Your own JavaScript / CSS on sites"), -1, false},
                 {46, T.t("Sync with TV"), T.t("Bookmarks, scripts and open tabs"), -1, false},

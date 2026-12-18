@@ -37,6 +37,13 @@ public class BrowserLibraryActivity extends AppCompatActivity {
 
     private int tab;
     private String query = "";
+    // ---- history: period filter + choose several to delete
+    private static final String[] PERIODS = {"All", "Today", "Yesterday", "This week", "This month", "This year", "Older"};
+    private int period;
+    private boolean selecting;
+    private final java.util.LinkedHashSet<String> selected = new java.util.LinkedHashSet<>();
+    private LinearLayout topBar, selectBar;
+    private TextView selectCount;
     private LinearLayout list;
     private final Button[] tabBtns = new Button[2];
 
@@ -59,8 +66,39 @@ public class BrowserLibraryActivity extends AppCompatActivity {
         TextView t = Ui.text(this, 20, Ui.TEXT, true);
         t.setText("  " + T.t("History & bookmarks"));
         top.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        top.addView(UiKit.roundButton(this, "check-square", 42, false, v -> {   // choose several to delete
+            if (tab != 0) {
+                tab = 0;
+            }
+            setSelecting(true);
+        }));
+        View gapTop = new View(this);
+        top.addView(gapTop, new LinearLayout.LayoutParams(dp(6), 1));
         top.addView(UiKit.roundButton(this, "trash", 42, false, v -> clearMenu()));
         root.addView(top);
+        topBar = top;
+
+        // selection bar (history): ✕ · N selected · Select all · Delete
+        selectBar = new LinearLayout(this);
+        selectBar.setGravity(Gravity.CENTER_VERTICAL);
+        selectBar.setVisibility(View.GONE);
+        selectBar.addView(UiKit.roundButton(this, "x", 42, false, v -> setSelecting(false)));
+        selectCount = Ui.text(this, 18, Ui.TEXT, true);
+        selectCount.setPadding(dp(12), 0, 0, 0);
+        selectBar.addView(selectCount, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button all = Ui.button(this, T.t("Select all"), false);
+        all.setTextSize(13);
+        all.setOnClickListener(v -> selectAllShown());
+        selectBar.addView(all, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
+        View g2 = new View(this);
+        selectBar.addView(g2, new LinearLayout.LayoutParams(dp(6), 1));
+        Button del = Ui.button(this, T.t("Delete"), true);
+        del.setTextSize(13);
+        del.setCompoundDrawablesWithIntrinsicBounds(new UiKit.Icon(this, "trash", 16, Color.WHITE), null, null, null);
+        del.setCompoundDrawablePadding(dp(6));
+        del.setOnClickListener(v -> deleteSelected());
+        selectBar.addView(del, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
+        root.addView(selectBar);
 
         LinearLayout tabs = new LinearLayout(this);
         tabs.setPadding(0, dp(12), 0, dp(8));
@@ -71,6 +109,7 @@ public class BrowserLibraryActivity extends AppCompatActivity {
             bb.setCompoundDrawablesWithIntrinsicBounds(new UiKit.Icon(this, tn[i][0], 18, Ui.TEXT), null, null, null);
             bb.setOnClickListener(v -> {
                 tab = k;
+                if (k != 0 && selecting) setSelecting(false);
                 render();
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1);
@@ -133,6 +172,117 @@ public class BrowserLibraryActivity extends AppCompatActivity {
         return new SimpleDateFormat("EEEE, d MMMM yyyy", Locale.getDefault()).format(new Date(day));
     }
 
+    // ------------------------------------------------------------------ history groups & periods
+
+    private static long weekStart(long now) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(dayStart(now));
+        c.set(Calendar.DAY_OF_WEEK, c.getFirstDayOfWeek());
+        if (c.getTimeInMillis() > now) c.add(Calendar.DAY_OF_MONTH, -7);
+        return c.getTimeInMillis();
+    }
+
+    private static long monthStart(long now) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(dayStart(now));
+        c.set(Calendar.DAY_OF_MONTH, 1);
+        return c.getTimeInMillis();
+    }
+
+    private static long yearStart(long now) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(dayStart(now));
+        c.set(Calendar.DAY_OF_YEAR, 1);
+        return c.getTimeInMillis();
+    }
+
+    /** Today · Yesterday · weekday (this week) · Last week · Earlier this month · month (this year) · year. */
+    private String groupOf(long t) {
+        long now = System.currentTimeMillis();
+        long today = dayStart(now), week = weekStart(now), lastWeek = week - 7 * 86400000L, month = monthStart(now), year = yearStart(now);
+        if (t >= today) return T.t("Today");
+        if (t >= today - 86400000L) return T.t("Yesterday");
+        if (t >= week) return new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(new Date(t));
+        if (t >= lastWeek) return T.t("Last week");
+        if (t >= month) return T.t("Earlier this month");
+        if (t >= year) return new SimpleDateFormat("MMMM", Locale.getDefault()).format(new Date(t));
+        return new SimpleDateFormat("yyyy", Locale.getDefault()).format(new Date(t));
+    }
+
+    /** The period chips: All · Today · Yesterday · This week · This month · This year · Older. */
+    private boolean inPeriod(long t) {
+        long now = System.currentTimeMillis(), today = dayStart(now);
+        switch (period) {
+            case 1:
+                return t >= today;
+            case 2:
+                return t >= today - 86400000L && t < today;
+            case 3:
+                return t >= weekStart(now);
+            case 4:
+                return t >= monthStart(now);
+            case 5:
+                return t >= yearStart(now);
+            case 6:
+                return t < yearStart(now);
+            default:
+                return true;
+        }
+    }
+
+    private List<BrowserData.Entry> shownHistory() {
+        List<BrowserData.Entry> out = new ArrayList<>();
+        for (BrowserData.Entry e : BrowserData.history()) if (matches(e) && inPeriod(e.time)) out.add(e);
+        return out;
+    }
+
+    // ------------------------------------------------------------------ choose several
+
+    private void setSelecting(boolean on) {
+        selecting = on;
+        if (!on) selected.clear();
+        topBar.setVisibility(on ? View.GONE : View.VISIBLE);
+        selectBar.setVisibility(on ? View.VISIBLE : View.GONE);
+        updateCount();
+        render();
+    }
+
+    private void updateCount() {
+        if (selectCount != null) selectCount.setText(selected.size() + " " + T.t("selected"));
+    }
+
+    private void toggle(String url) {
+        if (!selected.remove(url)) selected.add(url);
+        updateCount();
+        render();
+    }
+
+    /** Select all shown (in this period / search); tapped again: none. */
+    private void selectAllShown() {
+        List<BrowserData.Entry> l = shownHistory();
+        boolean allOn = !l.isEmpty();
+        for (BrowserData.Entry e : l) if (!selected.contains(e.url)) allOn = false;
+        if (allOn) for (BrowserData.Entry e : l) selected.remove(e.url);
+        else for (BrowserData.Entry e : l) selected.add(e.url);
+        updateCount();
+        render();
+    }
+
+    private void deleteSelected() {
+        if (selected.isEmpty()) {
+            UiKit.makeToast(this, T.t("Tick the pages to delete first"), android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int n = selected.size();
+        new UiDialog(this).setTitle(T.t("Delete from history?"))
+                .setMessage(n + " " + T.t(n == 1 ? "page" : "pages"))
+                .setPositiveButton(T.t("Delete"), (d, w) -> {
+                    BrowserData.deleteHistory(new ArrayList<>(selected));
+                    UiKit.makeToast(this, n + " " + T.t("deleted from history"), android.widget.Toast.LENGTH_SHORT).show();
+                    setSelecting(false);
+                }).setNegativeButton(T.t("Cancel"), null).show();
+    }
+
     private void render() {
         for (int i = 0; i < 2; i++) {
             tabBtns[i].setBackground(i == tab ? Ui.gradient(this, 18) : Ui.card(this, Ui.CARD, Ui.STROKE, 18));
@@ -140,24 +290,70 @@ public class BrowserLibraryActivity extends AppCompatActivity {
         }
         list.removeAllViews();
         if (tab == 0) {
-            List<BrowserData.Entry> h = BrowserData.history();
-            long lastDay = -1;
-            int shown = 0;
-            for (BrowserData.Entry e : h) {
-                if (!matches(e)) continue;
-                long d = dayStart(e.time);
-                if (d != lastDay) {
-                    lastDay = d;
-                    TextView g = Ui.text(this, 12, Ui.DIM, true);
-                    g.setText(dayName(d).toUpperCase(Locale.getDefault()));
-                    g.setLetterSpacing(0.08f);
-                    g.setPadding(dp(4), dp(14), 0, dp(6));
-                    list.addView(g);
-                }
-                list.addView(row(e, new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(e.time)), false));
-                if (++shown >= 600) break;
+            // period chips
+            LinearLayout chips = new LinearLayout(this);
+            chips.setPadding(0, dp(2), 0, dp(4));
+            for (int i = 0; i < PERIODS.length; i++) {
+                final int k = i;
+                boolean on = period == i;
+                TextView c = Ui.text(this, 13, on ? Color.WHITE : Ui.TEXT, on);
+                c.setText(T.t(PERIODS[i]));
+                c.setBackground(on ? Ui.gradient(this, 18) : Ui.card(this, Ui.CARD, Ui.STROKE, 18));
+                c.setPadding(dp(14), dp(8), dp(14), dp(8));
+                c.setFocusable(true);
+                c.setOnClickListener(v -> {
+                    period = k;
+                    render();
+                });
+                LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cl.setMargins(0, 0, dp(8), 0);
+                chips.addView(c, cl);
             }
-            if (shown == 0) empty(T.t(query.isEmpty() ? "No history yet" : "Nothing found"));
+            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            hs.addView(chips);
+            list.addView(hs);
+
+            List<BrowserData.Entry> h = shownHistory();
+            // count per group for the headers
+            java.util.LinkedHashMap<String, List<BrowserData.Entry>> groups = new java.util.LinkedHashMap<>();
+            for (BrowserData.Entry e : h) {
+                String g = groupOf(e.time);
+                List<BrowserData.Entry> gl = groups.get(g);
+                if (gl == null) groups.put(g, gl = new ArrayList<>());
+                gl.add(e);
+            }
+            int shown = 0;
+            for (java.util.Map.Entry<String, List<BrowserData.Entry>> ge : groups.entrySet()) {
+                final List<BrowserData.Entry> gl = ge.getValue();
+                TextView g = Ui.text(this, 12, Ui.DIM, true);
+                g.setText(ge.getKey().toUpperCase(Locale.getDefault()) + "   ·   " + gl.size());
+                g.setLetterSpacing(0.08f);
+                g.setPadding(dp(4), dp(14), 0, dp(6));
+                if (selecting) {                                            // tap a group: tick / untick all of it
+                    g.setFocusable(true);
+                    g.setOnClickListener(v -> {
+                        boolean allOn = true;
+                        for (BrowserData.Entry e : gl) if (!selected.contains(e.url)) allOn = false;
+                        for (BrowserData.Entry e : gl) {
+                            if (allOn) selected.remove(e.url);
+                            else selected.add(e.url);
+                        }
+                        updateCount();
+                        render();
+                    });
+                }
+                list.addView(g);
+                for (BrowserData.Entry e : gl) {
+                    String when = ge.getKey().equals(T.t("Today")) || ge.getKey().equals(T.t("Yesterday"))
+                            ? new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(e.time))
+                            : new SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(new Date(e.time));
+                    list.addView(row(e, when, false));
+                    if (++shown >= 800) break;
+                }
+                if (shown >= 800) break;
+            }
+            if (shown == 0) empty(T.t(query.isEmpty() && period == 0 ? "No history yet" : "Nothing found"));
         } else {
             List<BrowserData.Entry> bm = BrowserData.bookmarks();
             int shown = 0;
@@ -266,16 +462,42 @@ public class BrowserLibraryActivity extends AppCompatActivity {
         col.addView(t);
         col.addView(s);
         r.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        r.addView(UiKit.roundButton(this, "ellipsis-vertical", 36, false, v -> menu(e, bookmark)));
-        r.setOnClickListener(v -> open(e.url, false));
-        r.setOnLongClickListener(v -> {
-            menu(e, bookmark);
-            return true;
-        });
+        if (!bookmark && selecting) {                                   // choosing several: a tick box, tap = tick
+            final boolean on = selected.contains(e.url);
+            ImageView box = new ImageView(this);
+            box.setImageDrawable(new UiKit.Icon(this, on ? "check-square" : "square", 24, on ? Ui.ACCENT : Ui.DIM));
+            box.setScaleType(ImageView.ScaleType.CENTER);
+            r.addView(box, new LinearLayout.LayoutParams(dp(36), dp(36)));
+            if (on) r.setBackground(Ui.card(this, Ui.CARD, Ui.ACCENT, 14));
+            r.setOnClickListener(v -> toggle(e.url));
+            r.setOnLongClickListener(v -> {
+                toggle(e.url);
+                return true;
+            });
+        } else {
+            r.addView(UiKit.roundButton(this, "ellipsis-vertical", 36, false, v -> menu(e, bookmark)));
+            r.setOnClickListener(v -> open(e.url, false));
+            r.setOnLongClickListener(v -> {
+                if (!bookmark) {                                       // history: hold = start choosing several
+                    selected.add(e.url);
+                    setSelecting(true);
+                } else menu(e, bookmark);
+                return true;
+            });
+        }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, dp(2), 0, dp(2));
         r.setLayoutParams(lp);
         return r;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (selecting) {                                                // Back leaves "choose several" first
+            setSelecting(false);
+            return;
+        }
+        super.onBackPressed();
     }
 
     private void open(String url, boolean newTab) {

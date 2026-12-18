@@ -34,6 +34,11 @@ public class BrowserSettingsActivity extends Activity {
     private LinearLayout body;
     private ScrollView scroll;
     private final View[] sections = new View[9];
+    // ---- search the settings
+    private EditText search;
+    private String filter = "";
+    private String sectionTitle = "";
+    private final List<View[]> drawn = new ArrayList<>();          // {header, card, rows shown (as Integer tag)}
 
     private int dp(float v) {
         return Ui.dp(this, v);
@@ -78,6 +83,68 @@ public class BrowserSettingsActivity extends Activity {
         t.setPadding(dp(12), 0, 0, 0);
         head.addView(t);
         body.addView(head);
+        // search box: stays the same view across redraws so typing is never interrupted
+        if (search == null) {
+            search = new EditText(this);
+            search.setHint(T.t("Search settings"));
+            search.setSingleLine(true);
+            search.setTextColor(Ui.TEXT);
+            search.setHintTextColor(Ui.DIM);
+            search.setBackground(Ui.card(this, Ui.FIELD, Ui.STROKE, 18));
+            search.setPadding(dp(14), dp(10), dp(14), dp(10));
+            search.setCompoundDrawablesWithIntrinsicBounds(new UiKit.Icon(this, "search", 18, Ui.DIM), null, null, null);
+            search.setCompoundDrawablePadding(dp(8));
+            search.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence c, int a, int b2, int d) { }
+                public void onTextChanged(CharSequence c, int a, int b2, int d) { }
+                public void afterTextChanged(android.text.Editable e) {
+                    String f = e.toString().trim().toLowerCase(java.util.Locale.ROOT);
+                    if (f.equals(filter)) return;
+                    filter = f;
+                    draw();
+                    scroll.post(() -> scroll.scrollTo(0, 0));
+                }
+            });
+        }
+        if (search.getParent() != null) ((android.view.ViewGroup) search.getParent()).removeView(search);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+        sl.setMargins(0, dp(12), 0, 0);
+        body.addView(search, sl);
+    }
+
+    /** While searching: does this setting match (its name, explanation or section)? */
+    private boolean wanted(String title, String sub) {
+        if (filter.isEmpty()) return true;
+        String all = (title + " " + (sub == null ? "" : sub) + " " + sectionTitle).toLowerCase(java.util.Locale.ROOT);
+        for (String w : filter.split("\\s+")) if (!w.isEmpty() && !all.contains(w)) return false;
+        return true;
+    }
+
+    /** After drawing while searching: hide sections with no match and the info notes; say so if nothing matched. */
+    private void applyFilter() {
+        if (filter.isEmpty()) return;
+        int total = 0;
+        for (View[] d : drawn) {
+            LinearLayout c = (LinearLayout) d[1];
+            int rows = 0;
+            for (int i = 0; i < c.getChildCount(); i++) {
+                View ch = c.getChildAt(i);
+                if ("row".equals(ch.getTag())) rows++;
+                else ch.setVisibility(View.GONE);                      // info text, only shown without a search
+            }
+            if (rows == 0) {
+                d[0].setVisibility(View.GONE);
+                c.setVisibility(View.GONE);
+            }
+            total += rows;
+        }
+        if (total == 0) {
+            TextView t = text(14, Ui.DIM, false);
+            t.setText(T.t("No setting matches") + " \"" + filter + "\"");
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, dp(40), 0, 0);
+            body.addView(t);
+        }
     }
 
     private void section(int id, String icon, String title) {
@@ -95,11 +162,15 @@ public class BrowserSettingsActivity extends Activity {
         card.setBackground(Ui.card(this, Ui.CARD, Ui.STROKE, 18));
         card.setPadding(dp(4), dp(4), dp(4), dp(4));
         body.addView(card);
+        sectionTitle = title;
+        drawn.add(new View[]{h, card});
     }
 
     /** A row: title, small explanation, value on the right. */
     private void row(String title, String sub, String value, View.OnClickListener l) {
+        if (!wanted(title, sub)) return;                                // searching: leave it out
         LinearLayout r = new LinearLayout(this);
+        r.setTag("row");
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(dp(12), dp(11), dp(12), dp(11));
         r.setBackground(Ui.listSelector(this));
@@ -153,8 +224,16 @@ public class BrowserSettingsActivity extends Activity {
 
     private void draw() {
         int y = scroll.getScrollY();
-        body.removeAllViews();
-        header();
+        // the title and the search box stay put (typing keeps the keyboard); only the settings below are redrawn
+        if (search == null || search.getParent() != body) {
+            body.removeAllViews();
+            header();
+        } else {
+            int keep = body.indexOfChild(search) + 1;
+            body.removeViews(keep, body.getChildCount() - keep);
+        }
+        drawn.clear();
+        sectionTitle = "";
 
         // ── General
         section(SEC_GENERAL, "settings", T.t("General"));
@@ -292,6 +371,7 @@ public class BrowserSettingsActivity extends Activity {
         toggle(T.t("Cookies & site data"), T.t("Logs you out of sites each time"), "b_exit_cookies", false, null);
         toggle(T.t("Cached files"), null, "b_exit_cache", false, null);
         toggle(T.t("Open tabs"), T.t("Start with a fresh tab next time"), "b_exit_tabs", false, null);
+        applyFilter();
         scroll.post(() -> scroll.scrollTo(0, y));
     }
 
