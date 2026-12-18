@@ -208,6 +208,11 @@ public class BrowserSettingsActivity extends Activity {
         });
     }
 
+    private static int indexOfAfter(int[] secs) {
+        for (int i = 0; i < secs.length; i++) if (secs[i] == PrivLock.after()) return i;
+        return 1;
+    }
+
     private interface Pick {
         void on(int i);
     }
@@ -361,7 +366,24 @@ public class BrowserSettingsActivity extends Activity {
                 : T.t("Private tabs keep no history, no cache and are never restored. On this device they share cookies with normal tabs — update \"Android System WebView\" from the Play Store for fully separate private tabs."));
         pi.setPadding(dp(12), dp(10), dp(12), dp(10));
         card.addView(pi);
-        toggle(T.t("Lock private tabs"), T.t("Fingerprint / screen lock when you come back to the browser"), "b_priv_lock", false, null);
+        // Lock: its own PIN or pattern, or the phone's screen lock (PrivLock)
+        row(T.t("Lock private tabs"), T.t("Ask for a PIN, pattern or fingerprint when you come back to private tabs"),
+                T.t(PrivLock.on() ? "On" : "Off"), v -> {
+                    if (PrivLock.on()) PrivLock.turnOff(this, this::draw);
+                    else PrivLock.setup(this, this::draw);
+                });
+        if (PrivLock.on()) {
+            row(T.t("Lock type"), T.t("Set or change the PIN / pattern"), PrivLock.label(this), v -> PrivLock.setup(this, this::draw));
+            final int[] secs = {0, 5, 60, 300, 1800};
+            final String[] sn = {T.t("Right away"), T.t("After 5 seconds"), T.t("After 1 minute"), T.t("After 5 minutes"), T.t("After 30 minutes")};
+            int cur = 1;
+            for (int i = 0; i < secs.length; i++) if (secs[i] == PrivLock.after()) cur = i;
+            row(T.t("Lock after leaving the browser"), null, sn[cur],
+                    v -> choose(T.t("Lock after leaving the browser"), sn, indexOfAfter(secs),
+                            i -> Store.putInt("b_priv_lock_after", secs[i])));
+            if (!PrivLock.PHONE.equals(PrivLock.type()))
+                toggle(T.t("Fingerprint also unlocks"), T.t("Besides the PIN / pattern (uses the phone's screen lock)"), "b_priv_lock_bio", true, null);
+        }
         toggle(T.t("Block screenshots in private tabs"), T.t("Also hides them in the recent apps screen"), "b_priv_secure", true, null);
         toggle(T.t("Private mode for all tabs"), T.t("No history for any tab while on (the older private switch)"), "b_private", false, null);
 

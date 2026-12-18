@@ -1529,6 +1529,8 @@ public class BrowserActivity extends AppCompatActivity {
     private void switchTo(WebView w) {
         if (w == null) return;
         if (w == web && w.getParent() != null) return;
+        // left a private tab for a normal tab: private tabs lock again (coming back asks for the PIN / pattern)
+        if (PrivLock.on() && web != null && web != w && privTabs.contains(web) && !privTabs.contains(w)) privLocked = true;
 
         snap(web);
 
@@ -1821,6 +1823,10 @@ public class BrowserActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         stoppedAt = System.currentTimeMillis();
+        if (PrivLock.on() && PrivLock.after() == 0 && !privTabs.isEmpty()) {   // Lock after: Right away
+            privLocked = true;
+            updateLock();
+        }
         if (!tv) BrowserSync.auto();                                // Sync with TV → Automatic (at most every 10 min)
     }
 
@@ -1828,7 +1834,7 @@ public class BrowserActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         if (stoppedAt > 0 && Store.getBool("b_priv_lock", false) && !privTabs.isEmpty()
-                && System.currentTimeMillis() - stoppedAt > 5000) privLocked = true;
+                && System.currentTimeMillis() - stoppedAt >= PrivLock.after() * 1000L) privLocked = true;   // Browser settings → Lock after
         stoppedAt = 0;
         updateLock();
     }
@@ -1841,37 +1847,178 @@ public class BrowserActivity extends AppCompatActivity {
         if (privTabs.isEmpty()) privLocked = false;
         if (!(privLocked && priv)) {
             if (lockCover != null) lockCover.setVisibility(View.GONE);
+            unblur();
             return;
         }
         if (lockCover == null) {
             lockCover = new FrameLayout(this);
-            lockCover.setBackgroundColor(Ui.BG);
             lockCover.setClickable(true);
+            lockBlur = new ImageView(this);                            // the page, blurred (older Android)
+            lockBlur.setScaleType(ImageView.ScaleType.FIT_XY);
+            lockCover.addView(lockBlur, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            View tint = new View(this);                                // dims it so the lock stands out
+            tint.setBackgroundColor((Ui.BG & 0x00FFFFFF) | 0x8C000000);
+            lockCover.addView(tint, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             LinearLayout c = new LinearLayout(this);
             c.setOrientation(LinearLayout.VERTICAL);
             c.setGravity(Gravity.CENTER_HORIZONTAL);
+            c.setPadding(Ui.dp(this, 28), Ui.dp(this, 22), Ui.dp(this, 28), Ui.dp(this, 22));
+            c.setBackground(Ui.card(this, (Ui.CARD & 0x00FFFFFF) | 0xE6000000, Ui.STROKE, 24));
             c.addView(UiKit.icon(this, "lock-keyhole", 44, Ui.ACCENT), new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56)));
             TextView t = Ui.text(this, 17, Ui.TEXT, true);
             t.setText(T.t("Private tabs are locked"));
             t.setGravity(Gravity.CENTER);
             t.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 16));
             c.addView(t);
-            Button b = Ui.button(this, T.t("Unlock"), true);
-            b.setOnClickListener(v -> unlockPrivate());
-            c.addView(b, new LinearLayout.LayoutParams(Ui.dp(this, 180), Ui.dp(this, 46)));
+            privUnlockBtn = Ui.button(this, T.t("Unlock"), true);
+            privUnlockBtn.setOnClickListener(v -> unlockPrivate());
+            c.addView(privUnlockBtn, new LinearLayout.LayoutParams(Ui.dp(this, 180), Ui.dp(this, 46)));
             lockCover.addView(c, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        }
+        if (lockCover.getParent() != webBox) {
+            if (lockCover.getParent() instanceof ViewGroup) ((ViewGroup) lockCover.getParent()).removeView(lockCover);
             webBox.addView(lockCover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        blurPage();
         lockCover.setVisibility(View.VISIBLE);
         lockCover.bringToFront();
-        if (tv) lockCover.post(() -> ((ViewGroup) lockCover.getChildAt(0)).getChildAt(2).requestFocus());
+        if (tv) lockCover.post(() -> privUnlockBtn.requestFocus());
+    }
+
+    private ImageView lockBlur;
+    private Button privUnlockBtn;
+    private WebView blurredWeb;
+
+    /** Behind the lock: the page blurred — live blur on Android 12+, a blurred picture of it before that. */
+    private void blurPage() {
+        if (web == null) return;
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                if (blurredWeb != null && blurredWeb != web) blurredWeb.setRenderEffect(null);
+                web.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(Ui.dp(this, 28), Ui.dp(this, 28),
+                        android.graphics.Shader.TileMode.CLAMP));
+                blurredWeb = web;
+                lockBlur.setImageDrawable(null);
+                lockBlur.setVisibility(View.GONE);
+                return;
+            } catch (Throwable ignored) {
+                // fall back to the picture
+            }
+        }
+        Bitmap b = blurredShot(web);
+        if (b == null) {
+            Bitmap th = thumbs.get(web);                               // taken when the tab was left
+            if (th != null && !th.isRecycled()) b = blurSmall(th);
+        }
+        lockBlur.setImageBitmap(b);
+        lockBlur.setBackgroundColor(Ui.BG);                            // nothing to show: plain background, page hidden
+        lockBlur.setVisibility(View.VISIBLE);
+    }
+
+    private void unblur() {
+        if (blurredWeb != null && Build.VERSION.SDK_INT >= 31) {
+            try {
+                blurredWeb.setRenderEffect(null);
+            } catch (Throwable ignored) {
+            }
+        }
+        blurredWeb = null;
+        if (lockBlur != null) lockBlur.setImageDrawable(null);
+    }
+
+    /** The visible page drawn small (1/8), then blurred — far too blurry to read. */
+    private Bitmap blurredShot(WebView w) {
+        try {
+            if (w.getWidth() <= 0 || w.getHeight() <= 0) return null;
+            Bitmap b = Bitmap.createBitmap(Math.max(1, w.getWidth() / 8), Math.max(1, w.getHeight() / 8), Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(b);
+            c.scale(1 / 8f, 1 / 8f);
+            c.translate(-w.getScrollX(), -w.getScrollY());
+            w.draw(c);
+            Bitmap out = blurSmall(b);
+            if (out != b) b.recycle();
+            return out;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /** Shrinks to about 60 px wide and box-blurs three times; scaled back up it looks like a frosted page. */
+    private static Bitmap blurSmall(Bitmap src) {
+        try {
+            int w = Math.max(1, Math.min(60, src.getWidth())), h = Math.max(1, src.getHeight() * w / Math.max(1, src.getWidth()));
+            Bitmap s = Bitmap.createScaledBitmap(src, w, h, true);
+            if (s.getConfig() != Bitmap.Config.ARGB_8888) {
+                Bitmap c = s.copy(Bitmap.Config.ARGB_8888, true);
+                if (s != src) s.recycle();
+                s = c;
+            } else if (s == src || !s.isMutable()) s = s.copy(Bitmap.Config.ARGB_8888, true);
+            int[] px = new int[w * h], tmp = new int[w * h];
+            s.getPixels(px, 0, w, 0, 0, w, h);
+            for (int pass = 0; pass < 3; pass++) {
+                boxBlur(px, tmp, w, h, 2, true);
+                boxBlur(tmp, px, w, h, 2, false);
+            }
+            s.setPixels(px, 0, w, 0, 0, w, h);
+            return s;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static void boxBlur(int[] in, int[] out, int w, int h, int r, boolean horizontal) {
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int rs = 0, gs = 0, bs = 0, n = 0;
+                for (int k = -r; k <= r; k++) {
+                    int xx = horizontal ? Math.min(w - 1, Math.max(0, x + k)) : x;
+                    int yy = horizontal ? y : Math.min(h - 1, Math.max(0, y + k));
+                    int p = in[yy * w + xx];
+                    rs += (p >> 16) & 0xff;
+                    gs += (p >> 8) & 0xff;
+                    bs += p & 0xff;
+                    n++;
+                }
+                out[y * w + x] = 0xff000000 | ((rs / n) << 16) | ((gs / n) << 8) | (bs / n);
+            }
     }
 
     private void unlockPrivate() {
-        BrowserPasswords.auth(this, T.t("Unlock private tabs"), () -> {
+        PrivLock.unlock(this, T.t("Unlock private tabs"), () -> {          // own PIN / pattern, or the phone's screen lock
             privLocked = false;
             updateLock();
+        }, () -> {                                                         // Forgot? → close all private tabs
+            for (WebView w : new ArrayList<>(privTabs)) closeTab(w);
+            privLocked = false;
+            updateLock();
+            UiKit.makeToast(this, T.t("Private tabs closed — set a new lock in Browser settings → Private tabs"), Toast.LENGTH_LONG).show();
         });
+    }
+
+    /** Menu → Privacy & security → Private tabs lock. */
+    private void privLockMenu() {
+        if (!PrivLock.on()) {
+            PrivLock.setup(this, () -> UiKit.makeToast(this, T.t("Private tabs lock is on"), Toast.LENGTH_SHORT).show());
+            return;
+        }
+        String[] items = {T.t("Lock now"), T.t("Change PIN / pattern"), T.t("More lock settings"), T.t("Turn off the lock")};
+        new UiDialog(this).setTitle(T.t("Private tabs lock") + " · " + PrivLock.label(this)).setItems(items, (d, w) -> {
+            if (w == 0) {
+                if (privTabs.isEmpty()) {
+                    UiKit.makeToast(this, T.t("No private tab is open"), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                privLocked = true;
+                updateLock();
+                UiKit.makeToast(this, T.t("Private tabs locked"), Toast.LENGTH_SHORT).show();
+            } else if (w == 1) PrivLock.setup(this, null);
+            else if (w == 2) BrowserSettingsActivity.open(this, BrowserSettingsActivity.SEC_PRIVATE);
+            else PrivLock.turnOff(this, () -> {
+                    privLocked = false;
+                    updateLock();
+                    UiKit.makeToast(this, T.t("Private tabs lock is off"), Toast.LENGTH_SHORT).show();
+                });
+        }).setNegativeButton(T.t("Close"), null).show();
     }
 
     /** Tabs rebuilt after their page engine stopped: the page loads again when the tab is opened. */
@@ -2652,6 +2799,7 @@ public class BrowserActivity extends AppCompatActivity {
                 {41, T.t("Load images on this tab"), T.t("Images:") + " " + BrowserExtras.imagesLabel(), -1, false},
                 {"§", T.t("Privacy & security")},
                 {25, T.t("New private tab"), T.t("No history; own cookies, deleted when closed"), -1, false},
+                {-8, T.t("Private tabs lock"), PrivLock.on() ? T.t("On") + " — " + PrivLock.label(this) : T.t("Off — set a PIN or pattern"), -1, false},
                 {1, T.t("Private mode (all tabs)"), T.t("No history is saved"), priv ? 1 : 0, false},
                 {17, T.t("Shield"), T.t(Shield.enabled() ? "Ads & trackers blocked" : "Off"), -1, false},
                 {5, T.t("Site settings"), site ? host : T.t("All sites"), -1, false},
@@ -2682,6 +2830,13 @@ public class BrowserActivity extends AppCompatActivity {
             }
             int i = (Integer) sct[0];
             if (i == 23 && tv) continue;
+            if (i == -8) {                                              // private tabs lock: PIN / pattern
+                list.addView(UiRows.row(this, "lock-keyhole", (String) sct[1], (String) sct[2], -1, false, v -> {
+                    d.dismiss();
+                    privLockMenu();
+                }));
+                continue;
+            }
             if (i == -7) {                                              // ⭐ saved torrents
                 list.addView(UiRows.row(this, "list", (String) sct[1], (String) sct[2], -1, false, v -> {
                     d.dismiss();
