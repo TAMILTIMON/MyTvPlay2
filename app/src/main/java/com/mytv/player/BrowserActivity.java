@@ -1322,7 +1322,7 @@ public class BrowserActivity extends AppCompatActivity {
                 configure(w);
                 tabs.add(w);
                 switchTo(w);
-                tabsBtn.setText(String.valueOf(tabs.size()));
+                tabsBtn.setText(String.valueOf(tabCount()));
                 ((WebView.WebViewTransport) msg.obj).setWebView(w);
                 msg.sendToTarget();
                 return true;
@@ -1560,7 +1560,7 @@ public class BrowserActivity extends AppCompatActivity {
         if (again != null) w.loadUrl(again);
         found.clear();
         updateVideos();
-        tabsBtn.setText(String.valueOf(tabs.size()));
+        tabsBtn.setText(String.valueOf(tabCount()));
         updateOmni();
         updateShield();
         w.requestFocus();
@@ -1841,6 +1841,7 @@ public class BrowserActivity extends AppCompatActivity {
 
     private void updateLock() {
         if (webBox == null) return;
+        if (privLocked && PrivLock.on() && tabsView != null && tabsPrivate && !tabsShownLocked) showTabs();   // tabs screen open on private cards: hide them
         boolean priv = web != null && privTabs.contains(web);
         if (priv && Store.getBool("b_priv_secure", true)) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
@@ -2081,7 +2082,7 @@ public class BrowserActivity extends AppCompatActivity {
         switchTo(w);
         if (url == null) home();
         else go(url);
-        tabsBtn.setText(String.valueOf(tabs.size()));
+        tabsBtn.setText(String.valueOf(tabCount()));
     }
 
     /** A private tab (menu → New private tab). */
@@ -2094,7 +2095,7 @@ public class BrowserActivity extends AppCompatActivity {
         switchTo(w);
         if (url == null) home();
         else go(url);
-        tabsBtn.setText(String.valueOf(tabs.size()));
+        tabsBtn.setText(String.valueOf(tabCount()));
         UiKit.makeToast(this, T.t("Private tab") + " — " + T.t(own ? "no history, own cookies; all deleted when you close it"
                 : "no history or cache (cookies are shared on this device)"), Toast.LENGTH_LONG).show();
     }
@@ -2133,7 +2134,7 @@ public class BrowserActivity extends AppCompatActivity {
         }
         if (wasPrivate && privTabs.isEmpty()) main.postDelayed(BrowserPrefs::endPrivate, 1500);   // last private tab: forget everything
 
-        tabsBtn.setText(String.valueOf(tabs.size()));
+        tabsBtn.setText(String.valueOf(tabCount()));
     }
 
     // ---------------------------------------------------------------- history
@@ -2955,9 +2956,45 @@ public class BrowserActivity extends AppCompatActivity {
     }
 
     private FrameLayout tabsView;
+    private boolean tabsPrivate;                                     // tabs screen: showing the private side
+    private boolean tabsShownLocked;                                 // …and it showed the lock, not the tabs
+
+    /** Tabs on the side you're on: normal tabs, or private tabs while in one. */
+    private int tabCount() {
+        boolean priv = web != null && privTabs.contains(web);
+        int n = 0;
+        for (WebView x : tabs) if (privTabs.contains(x) == priv) n++;
+        return n;
+    }
+
+    /** Tabs screen → Private side: opens after the PIN / pattern / fingerprint when private tabs are locked. */
+    private void unlockForTabs(Runnable then) {
+        if (!privLocked || !PrivLock.on()) {
+            then.run();
+            return;
+        }
+        PrivLock.unlock(this, T.t("Unlock private tabs"), () -> {
+            privLocked = false;
+            updateLock();
+            then.run();
+        }, () -> {
+            for (WebView w : new ArrayList<>(privTabs)) closeTab(w);
+            privLocked = false;
+            updateLock();
+            tabsPrivate = false;
+            if (tabsView != null) showTabs();
+        });
+    }
 
     private void showTabs() {
         snap(web);
+        if (tabsView == null) tabsPrivate = web != null && privTabs.contains(web);   // opens on the side you're on
+        if (privTabs.isEmpty()) tabsPrivate = false;
+        final boolean pside = tabsPrivate;
+        final boolean locked = pside && privLocked && PrivLock.on();
+        tabsShownLocked = locked;
+        final List<WebView> normal = new ArrayList<>(), priv = new ArrayList<>();
+        for (WebView x : tabs) (privTabs.contains(x) ? priv : normal).add(x);
         if (tabsView != null) root.removeView(tabsView);
         tabsView = new FrameLayout(this);
         tabsView.setBackgroundColor(Ui.BG);
@@ -2976,18 +3013,32 @@ public class BrowserActivity extends AppCompatActivity {
             tabsView = null;
         }));
         TextView h = Ui.text(this, 19, Ui.TEXT, true);
-        h.setText("  " + T.t("Tabs") + " · " + tabs.size());
+        h.setText("  " + T.t(pside ? "Private tabs" : "Tabs") + " · " + (pside ? priv.size() : normal.size()));
         top.addView(h, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         Button closeAll = Ui.button(this, T.t("Close all"), false);
         closeAll.setOnClickListener(v -> {
+            if (pside) {                                              // private side: asks for the lock first
+                unlockForTabs(() -> new UiDialog(this).setTitle(T.t("Close all private tabs?"))
+                        .setMessage(T.t("Their history, cookies and logins are deleted."))
+                        .setPositiveButton(T.t("Close all"), (dd, ww) -> {
+                            for (WebView x : new ArrayList<>(privTabs)) closeTab(x);
+                            tabsPrivate = false;
+                            showTabs();
+                        }).setNegativeButton(T.t("Cancel"), null).show());
+                return;
+            }
             if (tabFilter != null) {                                 // a group is shown: close just that group
                 for (WebView x : new ArrayList<>(tabs)) if (tabFilter.equals(tabGroup.get(x))) closeTab(x);
                 tabFilter = null;
                 showTabs();
                 return;
             }
-            while (tabs.size() > 1) closeTab(tabs.get(tabs.size() - 1));
+            // normal tabs only — private tabs stay (they're closed from the private side)
+            if (normal.isEmpty()) return;
+            WebView keep = normal.get(0);
+            for (int i = normal.size() - 1; i >= 1; i--) closeTab(normal.get(i));
+            switchTo(keep);
             home();
             root.removeView(tabsView);
             tabsView = null;
@@ -2999,8 +3050,16 @@ public class BrowserActivity extends AppCompatActivity {
         })));
         top.addView(closeAll);
 
-        Button add = Ui.button(this, "＋ " + T.t("New tab"), true);
+        Button add = Ui.button(this, "＋ " + T.t(pside ? "Private" : "New tab"), true);
         add.setOnClickListener(v -> {
+            if (pside) {
+                unlockForTabs(() -> {
+                    if (tabsView != null) root.removeView(tabsView);
+                    tabsView = null;
+                    newPrivateTab(null);
+                });
+                return;
+            }
             root.removeView(tabsView);
             tabsView = null;
             String grp = tabFilter;
@@ -3012,12 +3071,56 @@ public class BrowserActivity extends AppCompatActivity {
         top.addView(add, al);
         col.addView(top);
 
-        // Tab groups: All · each group (long-press a tab to put it in a group)
+        // Normal tabs | Private tabs — private ones never show among the normal cards
+        if (!priv.isEmpty()) {
+            LinearLayout sides = new LinearLayout(this);
+            sides.setPadding(0, Ui.dp(this, 12), 0, 0);
+            for (int k = 0; k < 2; k++) {
+                final boolean p = k == 1;
+                boolean on = p == pside;
+                Button sb = Ui.button(this, (p ? T.t("Private") + " · " + priv.size() : T.t("Tabs") + " · " + normal.size()), false);
+                sb.setTextSize(13);
+                sb.setCompoundDrawablesWithIntrinsicBounds(new UiKit.Icon(this, p ? (privLocked && PrivLock.on() ? "lock-keyhole" : "eye-off") : "layers",
+                        16, on ? Color.WHITE : Ui.TEXT), null, null, null);
+                sb.setCompoundDrawablePadding(Ui.dp(this, 6));
+                sb.setBackground(on ? Ui.gradient(this, 18) : Ui.card(this, Ui.CARD, Ui.STROKE, 18));
+                sb.setTextColor(on ? Color.WHITE : Ui.TEXT);
+                sb.setOnClickListener(v -> {
+                    tabsPrivate = p;
+                    showTabs();
+                });
+                LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, Ui.dp(this, 42), 1);
+                sl.setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
+                sides.addView(sb, sl);
+            }
+            col.addView(sides);
+        }
+
+        if (locked) {                                                 // private side, locked: nothing shown until unlocked
+            LinearLayout lk = new LinearLayout(this);
+            lk.setOrientation(LinearLayout.VERTICAL);
+            lk.setGravity(Gravity.CENTER);
+            lk.addView(UiKit.icon(this, "lock-keyhole", 44, Ui.ACCENT), new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56)));
+            TextView lt = Ui.text(this, 16, Ui.TEXT, true);
+            lt.setText(priv.size() + " " + T.t(priv.size() == 1 ? "private tab is locked" : "private tabs are locked"));
+            lt.setGravity(Gravity.CENTER);
+            lt.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 16));
+            lk.addView(lt);
+            Button ub = Ui.button(this, T.t("Unlock"), true);
+            ub.setOnClickListener(v -> unlockForTabs(this::showTabs));
+            lk.addView(ub, new LinearLayout.LayoutParams(Ui.dp(this, 180), Ui.dp(this, 46)));
+            col.addView(lk, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            root.addView(tabsView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            ub.requestFocus();
+            return;
+        }
+
+        // Tab groups: All · each group (long-press a tab to put it in a group) — normal tabs only
         java.util.LinkedHashSet<String> groups = new java.util.LinkedHashSet<>();
-        for (WebView x : tabs) if (tabGroup.get(x) != null) groups.add(tabGroup.get(x));
+        if (!pside) for (WebView x : normal) if (tabGroup.get(x) != null) groups.add(tabGroup.get(x));
         if (tabFilter != null && !groups.contains(tabFilter)) tabFilter = null;
         final List<WebView> shown = new ArrayList<>();
-        for (WebView x : tabs) if (tabFilter == null || tabFilter.equals(tabGroup.get(x))) shown.add(x);
+        for (WebView x : pside ? priv : normal) if (pside || tabFilter == null || tabFilter.equals(tabGroup.get(x))) shown.add(x);
         if (!groups.isEmpty()) {
             LinearLayout chips = new LinearLayout(this);
             chips.setPadding(0, Ui.dp(this, 10), 0, 0);
@@ -3026,7 +3129,7 @@ public class BrowserActivity extends AppCompatActivity {
             names.addAll(groups);
             for (final String gname : names) {
                 int n = 0;
-                for (WebView x : tabs) if (gname == null || gname.equals(tabGroup.get(x))) n++;
+                for (WebView x : normal) if (gname == null || gname.equals(tabGroup.get(x))) n++;
                 TextView c = Ui.text(this, 13, Ui.TEXT, gname == null ? tabFilter == null : gname.equals(tabFilter));
                 c.setText((gname == null ? T.t("All") : "● " + gname) + "  " + n);
                 if (gname != null) {
@@ -3106,6 +3209,13 @@ public class BrowserActivity extends AppCompatActivity {
                 head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
                 ImageView x = UiKit.closeButton(BrowserActivity.this, v -> {
+                    if (privTabs.contains(w)) {                      // private tab: the lock is asked first
+                        unlockForTabs(() -> {
+                            closeTab(w);
+                            showTabs();
+                        });
+                        return;
+                    }
                     closeTab(w);
                     showTabs();
                 });
