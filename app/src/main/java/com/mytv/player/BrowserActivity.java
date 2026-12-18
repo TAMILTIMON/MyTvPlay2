@@ -1136,6 +1136,9 @@ public class BrowserActivity extends AppCompatActivity {
             + "(document.head||document.documentElement).appendChild(s);})();";
     private static final String LIGHT_JS = "(function(){var s=document.getElementById('zh-dark');if(s)s.remove();})();";
 
+    /** The tab using the microphone for a web call (Meet, WhatsApp Web…): see ZhAudioFocus.selfCall. */
+    private WebView micTab;
+
     private void configure(final WebView web) {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -1164,6 +1167,10 @@ public class BrowserActivity extends AppCompatActivity {
 
             @Override
             public void onPageStarted(WebView v, String url, Bitmap f) {
+                if (micTab != null && v == micTab) {                 // the web call's page was left
+                    micTab = null;
+                    ZhAudioFocus.selfCall(false);
+                }
                 String h = android.net.Uri.parse(url).getHost();
                 hosts.put(v, h == null ? "" : h.toLowerCase(java.util.Locale.ROOT));
                 applySite(v, hosts.get(v));
@@ -1286,6 +1293,10 @@ public class BrowserActivity extends AppCompatActivity {
                     return;
                 }
                 askMany(h, keys, android_, ok -> {
+                    if (ok && keys.contains("mic")) {                // a web call (Meet…): its call mode must not pause anything
+                        micTab = web;                                // this tab (configure's own tab)
+                        ZhAudioFocus.selfCall(true);
+                    }
                     if (ok) {
                         for (String res : req.getResources()) if (!grant.contains(res)) grant.add(res);
                         req.grant(grant.toArray(new String[0]));
@@ -2106,6 +2117,10 @@ public class BrowserActivity extends AppCompatActivity {
     }
 
     private void closeTab(WebView w) {
+        if (w == micTab) {                                             // the web call's tab closed
+            micTab = null;
+            ZhAudioFocus.selfCall(false);
+        }
         if (!privTabs.contains(w)) BrowserExtras.closed(w.getTitle(), w.getUrl());   // Recently closed tabs
         tabGroup.remove(w);
         if (tabs.size() <= 1) {
@@ -5139,6 +5154,8 @@ public class BrowserActivity extends AppCompatActivity {
         BrowserPlayService.stop(this);
         ZhAudioFocus.gone("browser");
         ZhAudioFocus.gone("browser-frames");
+        micTab = null;
+        ZhAudioFocus.selfCall(false);
 
         for (Bitmap b : thumbs.values()) {
             if (b != null && !b.isRecycled()) {

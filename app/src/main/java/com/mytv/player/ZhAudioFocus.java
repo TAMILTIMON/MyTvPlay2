@@ -49,6 +49,14 @@ final class ZhAudioFocus {
     private static Context app;
     private static Object request;                                               // AudioFocusRequest (API 26+)
     private static boolean held, ducked, callPaused, watching;
+    /** The phone was seen NOT in a call since playing started — only a call that starts after that pauses. */
+    private static boolean sawNoCall;
+    /** A page in ZH Browser is using the microphone (Meet, WhatsApp Web, Discord…): its own call mode isn't a phone call. */
+    private static volatile boolean selfCall;
+
+    static void selfCall(boolean on) {
+        selfCall = on;
+    }
     private static long normalSince;
 
     /** Pause for calls and other apps' sound. */
@@ -166,6 +174,7 @@ final class ZhAudioFocus {
         if (am == null) return false;
         try {
             int m = am.getMode();
+            if (m == AudioManager.MODE_IN_COMMUNICATION && selfCall) return false;   // ZH Browser's own web call
             return m == AudioManager.MODE_RINGTONE || m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_IN_COMMUNICATION;
         } catch (Throwable t) {
             return false;
@@ -175,6 +184,7 @@ final class ZhAudioFocus {
     private static void watch() {
         if (watching) return;
         watching = true;
+        sawNoCall = false;                                          // must see "no call" first (a phone stuck in call mode never pauses)
         MAIN.postDelayed(WATCH, 1000);
     }
 
@@ -189,9 +199,12 @@ final class ZhAudioFocus {
                 }
                 if (enabled()) {
                     boolean call = inCall();
+                    if (!call) sawNoCall = true;
                     if (call) {
                         normalSince = 0;
-                        if (!callPaused && !playing.isEmpty()) {
+                        // only a call that STARTS while something plays — not one already going on when you pressed
+                        // play (you chose to play), and not a phone whose call mode got stuck after a call
+                        if (!callPaused && !playing.isEmpty() && sawNoCall) {
                             callPaused = true;
                             pauseAll(true, true);
                             toast(T.t("Paused for the call — it continues after the call"));
