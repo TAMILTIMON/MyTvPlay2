@@ -348,6 +348,7 @@ public class BrowserActivity extends AppCompatActivity {
         mainColumn.addView(findBar);
         if (bottomBar != null) mainColumn.addView(bottomBar);
         setContentView(root);
+        if (Store.getBool("b_appmode", false)) main.post(() -> setAppMode(true, false));   // App mode stays on until you leave it
 
         configure(web);
 
@@ -598,8 +599,8 @@ public class BrowserActivity extends AppCompatActivity {
                 inPipSession = false;
                 web.evaluateJavascript(PIP_UNBLOCK_PAUSE_JS, null);
             }
-            if (topBar != null) topBar.setVisibility(View.VISIBLE);
-            if (bottomBar != null) bottomBar.setVisibility(View.VISIBLE);
+            if (topBar != null) topBar.setVisibility(appMode ? View.GONE : View.VISIBLE);
+            if (bottomBar != null) bottomBar.setVisibility(appMode ? View.GONE : View.VISIBLE);
             if (eqFab != null) eqFab.setVisibility(pageMedia && Store.getBool("b_eq", true) && customView == null ? View.VISIBLE : View.GONE);
             if (lockBtn != null) lockBtn.setVisibility(customView != null ? View.VISIBLE : View.GONE);
             if (lockLayer != null) lockLayer.setVisibility(View.VISIBLE);
@@ -1343,6 +1344,7 @@ public class BrowserActivity extends AppCompatActivity {
                 customView = view;
                 customCb = cb;
                 root.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                if (!tv) ZhFullscreen.enter(BrowserActivity.this);       // no status / nav bar, fills beside the punch-hole camera
                 showLockUi();
                 if (eqFab != null) eqFab.setVisibility(View.GONE);
             }
@@ -2763,6 +2765,7 @@ public class BrowserActivity extends AppCompatActivity {
                 {"§", T.t("Settings")},
                 {26, T.t("Browser settings"), T.t("Search engine, cookies, site data, downloads, history, clear on exit"), -1, false},
                 {"§", T.t("Page view")},
+                {-9, T.t("App mode"), T.t(tv ? "Page only, full screen — Menu key leaves" : "Page only, full screen — Volume up then down leaves"), appMode ? 1 : 0, false},
                 {13, T.t("Desktop site"), T.t(desk ? "On — computer version of sites" : "Off"), desk ? 1 : 0, false},
                 {24, T.t("Add to Home screen"), T.t("This page as an app icon"), -1, false},
                 {"§", T.t("Listening & Viewing")},
@@ -2831,6 +2834,13 @@ public class BrowserActivity extends AppCompatActivity {
             }
             int i = (Integer) sct[0];
             if (i == 23 && tv) continue;
+            if (i == -9) {                                              // App mode: the page alone, full screen
+                list.addView(UiRows.row(this, "app-window", (String) sct[1], (String) sct[2], (Integer) sct[3], false, v -> {
+                    d.dismiss();
+                    setAppMode(!appMode, true);
+                }));
+                continue;
+            }
             if (i == -8) {                                              // private tabs lock: PIN / pattern
                 list.addView(UiRows.row(this, "lock-keyhole", (String) sct[1], (String) sct[2], -1, false, v -> {
                     d.dismiss();
@@ -4892,18 +4902,92 @@ public class BrowserActivity extends AppCompatActivity {
         }
     }
 
+    // ================================================================ App mode: the page alone, full screen
+    private boolean appMode;
+    private int lastVolKey;
+    private boolean imeHooked;
+    private long lastVolAt;
+
+    /** App mode: no address bar, no bottom bar, no system bars, fills beside the camera. Volume up + down leaves it. */
+    private void setAppMode(boolean on, boolean announce) {
+        appMode = on;
+        Store.putBool("b_appmode", on);
+        int vis = on ? View.GONE : View.VISIBLE;
+        if (topBar != null) topBar.setVisibility(vis);
+        if (bottomBar != null) bottomBar.setVisibility(vis);
+        if (loading != null) loading.setVisibility(vis);
+        if (on && findBar != null) findBar.setVisibility(View.GONE);
+        hideSuggest();
+        if (!tv && Build.VERSION.SDK_INT >= 30 && !imeHooked) {      // full screen: keep typed-in fields above the keyboard
+            imeHooked = true;
+            root.setOnApplyWindowInsetsListener((v, ins) -> {
+                int kb = 0;
+                if (appMode && customView == null) {
+                    try {
+                        kb = ins.getInsets(android.view.WindowInsets.Type.ime()).bottom;
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (mainColumn.getPaddingBottom() != kb) mainColumn.setPadding(0, 0, 0, kb);
+                return v.onApplyWindowInsets(ins);
+            });
+        }
+        if (!on && mainColumn.getPaddingBottom() != 0) mainColumn.setPadding(0, 0, 0, 0);
+        if (!tv) {
+            if (on) ZhFullscreen.enter(this);
+            else if (customView == null) {
+                ZhFullscreen.exit(this);
+                systemBars();
+            }
+        }
+        if (web != null) web.requestFocus();
+        if (announce || on) UiKit.makeToast(this, T.t(on
+                ? (tv ? "App mode — press Menu (or Volume up then Volume down) to leave" : "App mode — press Volume up then Volume down to leave")
+                : "App mode off"), Toast.LENGTH_LONG).show();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && !tv && (appMode || customView != null)) ZhFullscreen.enter(this);   // bars come back after a dialog: hide again
+    }
+
     private void hideCustom() {
         if (customView != null) {
             removeLockUi();
             root.removeView(customView);
             customView = null;
             if (customCb != null) customCb.onCustomViewHidden();
+            if (!tv) {
+                if (appMode) ZhFullscreen.enter(this);                 // back to App mode: stays full screen
+                else {
+                    ZhFullscreen.exit(this);
+                    systemBars();
+                }
+            }
         }
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int code = e.getKeyCode();
+        if (appMode && e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                long now = SystemClock.elapsedRealtime();
+                if (lastVolKey != 0 && lastVolKey != code && now - lastVolAt < 2500) {   // Up then Down (or Down then Up)
+                    lastVolKey = 0;
+                    setAppMode(false, true);
+                } else {
+                    lastVolKey = code;
+                    lastVolAt = now;
+                }
+                return super.dispatchKeyEvent(e);                     // volume still changes (and comes back)
+            }
+            if (code == KeyEvent.KEYCODE_MENU) {                      // TV remote: Menu leaves App mode
+                setAppMode(false, true);
+                return true;
+            }
+        }
         if (code == KeyEvent.KEYCODE_MENU && e.getAction() == KeyEvent.ACTION_DOWN) {
             bar.requestFocus();
             return true;
@@ -4977,6 +5061,11 @@ public class BrowserActivity extends AppCompatActivity {
         if (customView != null) hideCustom();
         else if (bar.hasFocus() && tv) web.requestFocus();
         else if (web.canGoBack()) web.goBack();
+        else if (appMode) new UiDialog(this).setTitle(T.t("Leave App mode?"))   // first page in App mode: don't just close
+                .setMessage(T.t("Tip: press Volume up and then Volume down to leave App mode any time."))
+                .setPositiveButton(T.t("Leave App mode"), (d, w) -> setAppMode(false, true))
+                .setNegativeButton(T.t("Close browser"), (d, w) -> super.onBackPressed())
+                .setNeutralButton(T.t("Stay"), null).show();
         else super.onBackPressed();
     }
 

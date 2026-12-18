@@ -83,6 +83,7 @@ public class PresentShowActivity extends AppCompatActivity {
         super.onCreate(b);
         inst = this;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        ZhFullscreen.cutout(this, true);                             // use the area beside a punch-hole camera
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         img = new ImageView(this);
