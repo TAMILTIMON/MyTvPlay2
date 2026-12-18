@@ -576,7 +576,7 @@ public class BrowserActivity extends AppCompatActivity {
             if (findBar != null) findBar.setVisibility(View.GONE);
             if (loading != null) loading.setVisibility(View.GONE);
             if (eqFab != null) eqFab.setVisibility(View.GONE);
-            if (lockBtn != null) lockBtn.setVisibility(View.GONE);
+            if (fsSide != null) fsSide.setVisibility(View.GONE);
             if (lockLayer != null) lockLayer.setVisibility(View.GONE);
             View eq = root.findViewWithTag("fs_eq");
             if (eq != null) eq.setVisibility(View.GONE);
@@ -602,7 +602,7 @@ public class BrowserActivity extends AppCompatActivity {
             if (topBar != null) topBar.setVisibility(appMode ? View.GONE : View.VISIBLE);
             if (bottomBar != null) bottomBar.setVisibility(appMode ? View.GONE : View.VISIBLE);
             if (eqFab != null) eqFab.setVisibility(pageMedia && Store.getBool("b_eq", true) && customView == null ? View.VISIBLE : View.GONE);
-            if (lockBtn != null) lockBtn.setVisibility(customView != null ? View.VISIBLE : View.GONE);
+            if (fsSide != null) fsSide.setVisibility(customView != null && !locked ? View.VISIBLE : View.GONE);
             if (lockLayer != null) lockLayer.setVisibility(View.VISIBLE);
             View eq = root.findViewWithTag("fs_eq");
             if (eq != null) eq.setVisibility(Store.getBool("b_eq", true) ? View.VISIBLE : View.GONE);
@@ -699,7 +699,7 @@ public class BrowserActivity extends AppCompatActivity {
         if (playing) ZhAudioFocus.playing(this, "browser", browserFocus, true);
         else ZhAudioFocus.paused("browser");
         if (eqFab != null) eqFab.setVisibility(has && Store.getBool("b_eq", true) && customView == null ? View.VISIBLE : View.GONE);
-        if (lockBtn != null) lockBtn.setVisibility(customView != null ? View.VISIBLE : View.GONE);
+        if (fsSide != null) fsSide.setVisibility(customView != null && !locked ? View.VISIBLE : View.GONE);
         if (!Store.getBool("b_bgplay", true)) return;
         if (playing) {
             askNotifications();
@@ -879,67 +879,63 @@ public class BrowserActivity extends AppCompatActivity {
     private ImageView lockBtn;
     private boolean locked;
     private int oldOrientation = -1;
-    private final Runnable hideLock = () -> {
-        if (lockBtn != null && customView != null) lockBtn.animate().alpha(locked ? 0f : 0.35f).setDuration(300).start();
+    private LinearLayout fsSide;                                     // lock (+ equalizer) on the left edge, middle
+    private final Runnable hideLock = () -> {                        // the side buttons fade out (not away) while unlocked
+        if (fsSide != null && customView != null && !locked) fsSide.animate().alpha(0.35f).setDuration(300).start();
+    };
+    private TextView unlockPill;
+    private final long[] lockTaps = new long[3];
+    private long lockHintAt;
+    private final Runnable hideUnlockPill = () -> {
+        if (unlockPill != null) unlockPill.setVisibility(View.GONE);
     };
 
+    /**
+     * Full-screen web video: only a lock (and the equalizer) on the left edge, half-way down — away from the corners
+     * where sites keep their own buttons. Locked: nothing is shown and every touch is held; triple-tap the screen
+     * to show the Unlock button.
+     */
     private void showLockUi() {
+        removeLockUi(false);                                         // never two sets (and no leftovers)
         lockLayer = new FrameLayout(this);
         lockLayer.setOnTouchListener((v, e) -> {
-            if (!locked) return false;
-            if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) flashLock();
+            if (!locked) return false;                               // unlocked: touches go to the site's player
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) onLockedTap();
             return true;
         });
         root.addView(lockLayer, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        lockBtn = UiKit.darkButton(this, "lock", 48, false, v -> {
-            locked = !locked;
-            lockLayer.setClickable(locked);
-            UiKit.setIcon(this, lockBtn, "lock", 22, locked ? 0xFFEAB308 : android.graphics.Color.WHITE);
-            UiKit.makeToast(this, T.t(locked ? "Screen locked — tap the lock to unlock" : "Unlocked"), Toast.LENGTH_SHORT).show();
-            flashLock();
-        });
-        lockBtn.setContentDescription(T.t("Lock"));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48), Gravity.TOP | Gravity.START);
-        lp.setMargins(Ui.dp(this, 20), Ui.dp(this, 24), 0, 0);
-        root.addView(lockBtn, lp);
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-
-        if (!tv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ImageView pip = UiKit.darkButton(this, "maximize", 48, false, v -> {
-                if (!locked) enterPipMode();
-            });
-            pip.setContentDescription(T.t("Picture in Picture"));
-            pip.setTag("fs_pip");
-            actions.addView(pip, new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
-        }
-
-        ImageView eq = UiKit.darkButton(this, "sliders-vertical", 48, false, v -> {
+        fsSide = new LinearLayout(this);
+        fsSide.setOrientation(LinearLayout.VERTICAL);
+        fsSide.setGravity(Gravity.CENTER_HORIZONTAL);
+        lockBtn = UiKit.darkButton(this, "lock", 44, false, v -> setLocked(true));
+        lockBtn.setContentDescription(T.t("Lock screen"));
+        fsSide.addView(lockBtn, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
+        ImageView eq = UiKit.darkButton(this, "sliders-vertical", 44, false, v -> {
             if (!locked) eqSheet();
         });
         eq.setContentDescription(T.t("Equalizer"));
         eq.setTag("fs_eq");
-        LinearLayout.LayoutParams eqLp = new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48));
-        eqLp.setMargins(Ui.dp(this, 8), 0, 0, 0);
-        if (Store.getBool("b_eq", true)) actions.addView(eq, eqLp);
+        LinearLayout.LayoutParams eqLp = new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44));
+        eqLp.setMargins(0, Ui.dp(this, 12), 0, 0);
+        if (Store.getBool("b_eq", true)) fsSide.addView(eq, eqLp);
+        FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.START | Gravity.CENTER_VERTICAL);
+        sl.setMargins(Ui.dp(this, 14), 0, 0, 0);
+        root.addView(fsSide, sl);
 
-        // Zoom button: reset-to-100% if zoomed; shows a pinch hint if at 100%
-        final ImageView fit = UiKit.darkButton(this, "zoom-in", 48, false, v -> {
-            if (!locked) {
-                if (userZoom > 1.01f) resetBrowserZoom();
-                else UiKit.makeToast(BrowserActivity.this, T.t("Pinch to zoom"), Toast.LENGTH_SHORT).show();
-            }
-        });
-        fit.setContentDescription(T.t("Pinch to zoom"));
-        fit.setTag("fs_fit");
-        LinearLayout.LayoutParams fitLp = new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48));
-        fitLp.setMargins(Ui.dp(this, 8), 0, 0, 0);
-        actions.addView(fit, fitLp);
-
-        FrameLayout.LayoutParams el = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 48), Gravity.TOP | Gravity.END);
-        el.setMargins(0, Ui.dp(this, 24), Ui.dp(this, 20), 0);
-        root.addView(actions, el);
+        unlockPill = Ui.text(this, 16, android.graphics.Color.WHITE, true);
+        unlockPill.setText(T.t("Unlock"));
+        unlockPill.setCompoundDrawablesWithIntrinsicBounds(new UiKit.Icon(this, "lock", 20, android.graphics.Color.WHITE), null, null, null);
+        unlockPill.setCompoundDrawablePadding(Ui.dp(this, 8));
+        unlockPill.setGravity(Gravity.CENTER);
+        unlockPill.setPadding(Ui.dp(this, 22), Ui.dp(this, 12), Ui.dp(this, 24), Ui.dp(this, 12));
+        unlockPill.setBackground(Ui.gradient(this, 26));
+        unlockPill.setElevation(Ui.dp(this, 8));
+        unlockPill.setFocusable(true);
+        unlockPill.setVisibility(View.GONE);
+        unlockPill.setOnClickListener(v -> setLocked(false));
+        root.addView(unlockPill, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         flashLock();
         if (!tv) {
@@ -948,24 +944,68 @@ public class BrowserActivity extends AppCompatActivity {
         }
     }
 
+    private void setLocked(boolean on) {
+        locked = on;
+        if (lockLayer != null) lockLayer.setClickable(on);
+        main.removeCallbacks(hideUnlockPill);
+        if (unlockPill != null) unlockPill.setVisibility(View.GONE);
+        if (fsSide != null) fsSide.setVisibility(on ? View.GONE : View.VISIBLE);
+        UiKit.makeToast(this, T.t(on ? "Screen locked — triple-tap the screen to unlock" : "Unlocked"), Toast.LENGTH_SHORT).show();
+        if (!on) flashLock();
+    }
+
+    /** Locked: 3 quick taps show the Unlock button for 3 seconds; other taps just remind how. */
+    private void onLockedTap() {
+        long now = SystemClock.elapsedRealtime();
+        lockTaps[0] = lockTaps[1];
+        lockTaps[1] = lockTaps[2];
+        lockTaps[2] = now;
+        if (lockTaps[0] > 0 && now - lockTaps[0] < 700) {
+            lockTaps[0] = lockTaps[1] = lockTaps[2] = 0;
+            if (unlockPill != null) {
+                unlockPill.setVisibility(View.VISIBLE);
+                unlockPill.bringToFront();
+                if (tv) unlockPill.requestFocus();
+                main.removeCallbacks(hideUnlockPill);
+                main.postDelayed(hideUnlockPill, 3000);
+            }
+        } else if (now - lockHintAt > 4000 && (unlockPill == null || unlockPill.getVisibility() != View.VISIBLE)) {
+            lockHintAt = now;
+            UiKit.makeToast(this, T.t("Screen locked — triple-tap to unlock"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void flashLock() {
-        if (lockBtn == null) return;
-        lockBtn.animate().alpha(1f).setDuration(150).start();
+        if (fsSide == null || locked) return;
+        fsSide.animate().alpha(1f).setDuration(150).start();
         main.removeCallbacks(hideLock);
         main.postDelayed(hideLock, 3000);
     }
 
     private void removeLockUi() {
+        removeLockUi(true);
+    }
+
+    private void removeLockUi(boolean restoreOrientation) {
         locked = false;
+        main.removeCallbacks(hideLock);
+        main.removeCallbacks(hideUnlockPill);
         if (lockLayer != null) root.removeView(lockLayer);
-        if (lockBtn != null) root.removeView(lockBtn);
-        View eq = root.findViewWithTag("fs_eq");
-        if (eq != null && eq.getParent() instanceof ViewGroup) ((ViewGroup) eq.getParent()).removeView(eq);
-        View pip = root.findViewWithTag("fs_pip");
-        if (pip != null && pip.getParent() instanceof ViewGroup) ((ViewGroup) pip.getParent()).removeView(pip);
+        if (fsSide != null) root.removeView(fsSide);
+        if (unlockPill != null) root.removeView(unlockPill);
+        for (String tag : new String[]{"fs_eq", "fs_pip", "fs_fit"}) {     // older builds' buttons: never left behind
+            View x;
+            while ((x = root.findViewWithTag(tag)) != null && x.getParent() instanceof ViewGroup) {
+                ViewGroup par = (ViewGroup) x.getParent();
+                par.removeView(x);
+                if (par != root && par.getChildCount() == 0 && par.getParent() == root) root.removeView(par);
+            }
+        }
         lockLayer = null;
         lockBtn = null;
-        if (!tv && oldOrientation != -2) {
+        fsSide = null;
+        unlockPill = null;
+        if (restoreOrientation && !tv && oldOrientation != -2) {
             setRequestedOrientation(oldOrientation == -1 ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED : oldOrientation);
         }
     }
@@ -1387,7 +1427,11 @@ public class BrowserActivity extends AppCompatActivity {
         web.addJavascriptInterface(new Object() {
             @android.webkit.JavascriptInterface
             public void state(final boolean playing, final String title, final boolean video, final boolean has, final double pos, final double dur) {
-                main.post(() -> mediaState(playing, title, video, has, (long) (pos * 1000), (long) (dur * 1000)));
+                main.post(() -> {
+                    tabPlaying.put(web, playing);                     // this tab (configure's own tab)
+                    if (playing) stopOtherTabs(web);                 // a new tab plays → the one playing before stops
+                    mediaState(playing, title, video, has, (long) (pos * 1000), (long) (dur * 1000));
+                });
             }
 
             @android.webkit.JavascriptInterface
@@ -1542,6 +1586,31 @@ public class BrowserActivity extends AppCompatActivity {
     private final java.util.Set<WebView> privTabs = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<WebView, Boolean>());
     private Button tabsBtn;
 
+    /** Which tabs play sound right now (from each page). */
+    private final java.util.Map<WebView, Boolean> tabPlaying = new java.util.WeakHashMap<>();
+    private boolean framesPlaying;
+
+    /** Only one tab plays: when one starts, the others stop (and a stopped tab kept behind is taken off the screen). */
+    private void stopOtherTabs(WebView now) {
+        for (final WebView t : new ArrayList<>(tabs)) {
+            if (t == now || !Boolean.TRUE.equals(tabPlaying.get(t))) continue;
+            tabPlaying.put(t, false);
+            try {
+                t.evaluateJavascript("window.__zhCmd&&window.__zhCmd('pauseall')", null);
+            } catch (Throwable ignored) {
+            }
+            if (t != web && t.getParent() == webBox) main.postDelayed(() -> {
+                if (t != web && t.getParent() == webBox && !Boolean.TRUE.equals(tabPlaying.get(t))) {
+                    try {
+                        t.onPause();
+                    } catch (Throwable ignored) {
+                    }
+                    webBox.removeView(t);
+                }
+            }, 800);
+        }
+    }
+
     private void switchTo(WebView w) {
         if (w == null) return;
         if (w == web && w.getParent() != null) return;
@@ -1550,28 +1619,55 @@ public class BrowserActivity extends AppCompatActivity {
 
         snap(web);
 
+        boolean reuse = false;
         if (web != null && web != w) {
-            if (!pagePlaying) {
+            // a tab that is playing keeps playing when you switch: it stays in place, under the tab you open
+            // (taking a WebView off the screen makes the page "hidden" — sites then stop their music / video)
+            boolean keep = Boolean.TRUE.equals(tabPlaying.get(web));
+            if (!keep) {
                 try {
                     web.onPause();
                 } catch (Throwable ignored) {
                 }
+                webBox.removeView(web);
+            } else {
+                web.setFocusable(false);
+                web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             }
-            webBox.removeView(web);
         }
-
-        if (w.getParent() instanceof ViewGroup) {
+        // the tab you open is still on screen (it was playing behind): keep it attached — just bring it up
+        if (w.getParent() == webBox) {
+            boolean otherWebAbove = false;
+            for (int i = webBox.indexOfChild(w) + 1; i < webBox.getChildCount(); i++)
+                if (webBox.getChildAt(i) instanceof WebView) otherWebAbove = true;
+            if (otherWebAbove) {                                       // a kept tab is drawn above: move that one under
+                for (int i = webBox.getChildCount() - 1; i > webBox.indexOfChild(w); i--) {
+                    View c = webBox.getChildAt(i);
+                    if (c instanceof WebView) {
+                        webBox.removeView(c);
+                        webBox.addView(c, 0);
+                    }
+                }
+            }
+            reuse = true;
+        } else if (w.getParent() instanceof ViewGroup) {
             ((ViewGroup) w.getParent()).removeView(w);
         }
 
         web = w;
+        web.setFocusable(true);
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         try {
             web.onResume();
         } catch (Throwable ignored) {
         }
 
-        webBox.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
+        if (!reuse) {
+            int at = 0;                                                // above the tabs kept playing behind, under the rest
+            for (int i = 0; i < webBox.getChildCount(); i++) if (webBox.getChildAt(i) instanceof WebView) at = i + 1;
+            webBox.addView(web, at, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        }
         String again = reloadOnOpen.remove(w);                          // a tab rebuilt after its page engine stopped
         if (again != null) w.loadUrl(again);
         found.clear();
@@ -2136,11 +2232,9 @@ public class BrowserActivity extends AppCompatActivity {
             thumb.recycle();
         }
 
-        if (w == web) {
-            switchTo(tabs.get(Math.max(0, i - 1)));
-        } else {
-            webBox.removeView(w);
-        }
+        if (w == web) switchTo(tabs.get(Math.max(0, i - 1)));
+        webBox.removeView(w);                                          // (also when it was kept playing behind)
+        tabPlaying.remove(w);
 
         boolean wasPrivate = privTabs.remove(w);
         try {
@@ -3964,6 +4058,11 @@ public class BrowserActivity extends AppCompatActivity {
             @Override
             public void framePlaying(boolean playing) {                 // embedded players (iframes) too
                 main.post(() -> {
+                    framesPlaying = playing;
+                    if (playing && web != null) {                    // an embedded player in the tab you see
+                        tabPlaying.put(web, true);
+                        stopOtherTabs(web);
+                    } else if (!playing && web != null && !pagePlaying) tabPlaying.put(web, false);
                     if (playing) ZhAudioFocus.playing(BrowserActivity.this, "browser-frames", browserFocus, true);   // WebView holds focus itself
                     else ZhAudioFocus.paused("browser-frames");
                 });
@@ -5116,7 +5215,7 @@ public class BrowserActivity extends AppCompatActivity {
         }
         if (locked && customView != null) {
             flashLock();
-            UiKit.makeToast(this, T.t("Screen locked — tap the lock to unlock"), Toast.LENGTH_SHORT).show();
+            UiKit.makeToast(this, T.t("Screen locked — triple-tap the screen to unlock"), Toast.LENGTH_SHORT).show();
             return;
         }
         if (customView != null) hideCustom();

@@ -39,6 +39,8 @@ public final class BrowserMedia {
                 + "setInterval(rep,2000);rep();"
                 + "window.__zhCmd=function(c){var m=[].slice.call(document.querySelectorAll('video,audio'));"
                 // calls / other apps (ZhAudioFocus): pause everything playing and continue exactly those; quieter for a moment
+                // another tab started playing: stop everything here (not continued later)
+                + "if(c=='pauseall'){m.forEach(function(x){if(!x.paused)x.pause();});setTimeout(rep,300);return;}"
                 + "if(c=='fpause'){m.forEach(function(x){if(!x.paused){x.__zhFP=1;x.pause();}});setTimeout(rep,300);return;}"
                 + "if(c=='fresume'){m.forEach(function(x){if(x.__zhFP){x.__zhFP=0;try{x.play();}catch(e){}}});setTimeout(rep,300);return;}"
                 + "if(c=='duck'){m.forEach(function(x){if(x.__zhV==null){x.__zhV=x.volume;x.volume=x.volume*0.3;}});return;}"
