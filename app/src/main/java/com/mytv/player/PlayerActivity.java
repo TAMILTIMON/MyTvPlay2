@@ -269,7 +269,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (mp != null) {
             if (!audioOnly) mp.pause();      // audio-only keeps playing with the screen off / app in background
             if (viewsAttached) {
-                mp.detachViews();
+                detachVideo();
                 viewsAttached = false;
             }
         }
@@ -926,19 +926,107 @@ public class PlayerActivity extends AppCompatActivity {
 
     /** Hooks the video to the screen: a SurfaceView normally (fastest, like VLC), a TextureView for the boost. */
     private void attachVideo() {
-        textureOut = wantTexture();
-        mp.attachViews(videoLayout, null, true, textureOut);
+        upOut = wantUpscale();
+        textureOut = !upOut && wantTexture();
+        if (upOut) {                                   // 🔍 1080p → 4K on the graphics chip
+            int[] buf = upBuffer();
+            up = new ZhUpscaler(this, upLevel(), upListener);
+            if (!up.attach(mp, videoLayout, buf[0], buf[1])) {
+                up = null;
+                upOut = false;
+                upGaveUp = true;
+                textureOut = wantTexture();
+                osd(T.t("Upscaler not available on this TV — the TV upscales instead"));
+            }
+        }
+        if (!upOut) mp.attachViews(videoLayout, null, true, textureOut);
         viewsAttached = true;
-        LedSync.setVideo(videoLayout);                 // 💡 the LED strip can follow this video's colours
+        LedSync.setVideo(up != null ? up.view() : videoLayout);   // 💡 the LED strip can follow this video's colours
         if (LedSync.movieOn()) LedSync.apply(this);
         handler.postDelayed(this::applyBoost, 400);
+    }
+
+    // ===================================================================== 🔍 upscaler (1080p → 4K)
+    private ZhUpscaler up;
+    private boolean upOut;
+    private static boolean upGaveUp;                  // the graphics chip was too slow: the TV upscales (until the setting changes)
+    private String upShownFor = "";
+    private static final String[] UP_NAMES = {"TV's own processor", "ZH Light", "ZH Balanced", "ZH Max"};
+
+    /** 0 = the TV upscales (its own picture processor) · 1 Light · 2 Balanced · 3 Max (graphics chip). */
+    static int upLevel() {
+        return Store.getInt("upscale", 0);
+    }
+
+    /** Upscale here: a 4K TV, a video that is not 4K already, the graphics path not given up for this session. */
+    private boolean wantUpscale() {
+        return upLevel() > 0 && !upGaveUp && !uhdActive && android.os.Build.VERSION.SDK_INT >= 21 && screenMaxHeight() >= 2000;
+    }
+
+    private boolean outChanged() {
+        boolean u = wantUpscale();
+        return u != upOut || (!u && textureOut != wantTexture());
+    }
+
+    private void detachVideo() {
+        if (up != null) {
+            up.detach();
+            up = null;
+            upOut = false;
+        } else if (mp != null) mp.detachViews();
+    }
+
+    /** The 4K picture size: the TV's biggest screen mode (landscape). */
+    private int[] upBuffer() {
+        int bw = 3840, bh = 2160;
+        try {
+            int area = 0;
+            for (android.view.Display.Mode md : getWindowManager().getDefaultDisplay().getSupportedModes()) {
+                int w = Math.max(md.getPhysicalWidth(), md.getPhysicalHeight()), h = Math.min(md.getPhysicalWidth(), md.getPhysicalHeight());
+                if (w * h > area) {
+                    area = w * h;
+                    bw = w;
+                    bh = h;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return new int[]{bw, bh};
+    }
+
+    private final ZhUpscaler.Listener upListener = new ZhUpscaler.Listener() {
+        @Override
+        public void tooSlow() {
+            upGaveUp = true;
+            osd(T.t("Upscaler: this TV's graphics chip is too slow for this movie — the TV upscales instead"));
+            switchVideoOutput();
+        }
+
+        @Override
+        public void levelChanged(int level) {
+            osd(T.t("Upscaler lowered to") + " " + T.t(UP_NAMES[Math.max(1, Math.min(3, level))]) + " " + T.t("(smooth playback first)"));
+        }
+    };
+
+    /** The video's size is known: tell the upscaler (size, frame rate) and say what it does. */
+    private void upscaleVideoKnown(IMedia.VideoTrack v, Store.Item it) {
+        if (up == null || v == null) return;
+        float fps = v.frameRateNum > 0 && v.frameRateDen > 0 ? (float) v.frameRateNum / v.frameRateDen : 0;
+        up.setVideo(v.width, v.height, fps);
+        applyPicture();
+        applyBoost();
+        if (it != null && !it.u.equals(upShownFor)) {
+            upShownFor = it.u;
+            int[] b = upBuffer();
+            osd(String.format(Locale.US, "%dp → %dp · %s", v.height, b[1], T.t(UP_NAMES[up.level()])));
+        }
     }
 
     /** Brightness crossed 100%: swap the video output in place (no reload, no software decoding). */
     private void switchVideoOutput() {
         if (mp == null || !viewsAttached) return;
-        if (textureOut != wantTexture()) {
-            mp.detachViews();
+        if (outChanged()) {
+            detachVideo();
             attachVideo();
             handler.postDelayed(this::applyFit, 300);
         } else {
@@ -948,6 +1036,11 @@ public class PlayerActivity extends AppCompatActivity {
 
     /** 100..150%: brighten on the GPU with a colour matrix on the video's TextureView. */
     private void applyBoost() {
+        if (up != null) {                                    // upscaler: styles + boost in its own pass, at 4K
+            android.graphics.ColorMatrix cm0 = VideoEnhance.matrix(Store.getInt("bright", 100));
+            up.setColour(cm0 == null ? null : cm0.getArray());
+            return;
+        }
         android.view.TextureView tv = findTexture(videoLayout);
         if (tv == null) return;
         // brightness boost + ✨ movie enhancer (style by genre, smart scene adjust) — one colour matrix on the graphics chip
@@ -1005,6 +1098,7 @@ public class PlayerActivity extends AppCompatActivity {
                 return;
             }
             if (uhdActive && h < 1440) uhdActive = false;               // the name said 4K, the video isn't
+            upscaleVideoKnown((IMedia.VideoTrack) t, it);
             if (uhdActive) uhdNote(it, h);
             applyAfr();                                                 // screen mode: 4K and / or the video's frame rate
             String want = VideoEnhance.filterKey(this, h, Store.getInt("hw", 0) == 1 && !uhdActive);
@@ -1581,7 +1675,7 @@ public class PlayerActivity extends AppCompatActivity {
             try {
                 mp.setEventListener(null);
                 mp.stop();
-                if (viewsAttached) mp.detachViews();
+                if (viewsAttached) detachVideo();
                 mp.release();
             } catch (Throwable ignored) {
             }
@@ -1917,7 +2011,8 @@ public class PlayerActivity extends AppCompatActivity {
         if (mp == null || android.os.Build.VERSION.SDK_INT < 23) return;
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         boolean afr = Store.getBool("afr", false) && !channelMode();
-        if (!afr && !uhdActive) {
+        boolean want4k = uhdActive || upOut;                            // 4K video, or the upscaler drawing 4K
+        if (!afr && !want4k) {
             if (lp.preferredDisplayModeId != 0) {
                 lp.preferredDisplayModeId = 0;
                 getWindow().setAttributes(lp);
@@ -1933,7 +2028,7 @@ public class PlayerActivity extends AppCompatActivity {
             android.view.Display.Mode cur = d.getMode(), best = null;
             // resolution: 4K video on a 4K TV whose screen runs at 1080p → the 4K mode; otherwise stay
             int wantW = cur.getPhysicalWidth(), wantH = cur.getPhysicalHeight();
-            if (uhdActive && Math.min(wantW, wantH) < 2000) {
+            if (want4k && Math.min(wantW, wantH) < 2000) {
                 for (android.view.Display.Mode md : d.getSupportedModes())
                     if (Math.min(md.getPhysicalWidth(), md.getPhysicalHeight()) >= 2000) {
                         wantW = md.getPhysicalWidth();
@@ -2196,8 +2291,8 @@ public class PlayerActivity extends AppCompatActivity {
             m.addOption(":http-user-agent=" + ua);
             if (ref != null) m.addOption(":http-referrer=" + ref);
         }
-        if (viewsAttached && textureOut != wantTexture()) {          // 4K ↔ normal: the right picture output first
-            mp.detachViews();
+        if (viewsAttached && outChanged()) {                         // 4K ↔ normal ↔ upscaler: the right picture output first
+            detachVideo();
             attachVideo();
         }
         mp.setMedia(m);
@@ -2811,6 +2906,10 @@ public class PlayerActivity extends AppCompatActivity {
         }
         FrameLayout.LayoutParams old = (FrameLayout.LayoutParams) videoLayout.getLayoutParams();
         if (old == null || old.width != lp.width || old.height != lp.height) videoLayout.setLayoutParams(lp);
+        if (up != null) {                                    // the upscaler draws the picture's shape itself
+            float ar = fit == 2 && w > 0 && h > 0 ? (float) w / h : (a.isEmpty() ? videoRatio() : parseRatio(a));
+            up.setAspect(ar);
+        }
     }
 
     // =====================================================================
@@ -3338,6 +3437,15 @@ public class PlayerActivity extends AppCompatActivity {
         acts.add(new Runnable() { public void run() { command("level", Store.getBool("level", false) ? "0" : "1", ""); } });
         labels.add("🎞  " + T.t("Auto frame-rate (smooth 24p)") + ": " + T.t(Store.getBool("afr", false) ? "On" : "Off"));
         acts.add(new Runnable() { public void run() { command("afr", Store.getBool("afr", false) ? "0" : "1", ""); } });
+        labels.add("🔍  " + T.t("Upscale to 4K") + ": " + T.t(UP_NAMES[Math.max(0, Math.min(3, upLevel()))])
+                + (screenMaxHeight() > 0 && screenMaxHeight() < 2000 ? "  (" + T.t("needs a 4K TV") + ")" : up != null ? "  (" + T.t("on") + ")" : ""));
+        acts.add(new Runnable() { public void run() {
+            String[] n = {T.t("TV's own processor (recommended for most TVs)"), T.t("ZH Light — sharpen + smooth resize"),
+                    T.t("ZH Balanced — sharpen + bicubic"), T.t("ZH Max — strongest detail")};
+            choose(T.t("Upscale 1080p → 4K"), n, Math.max(0, Math.min(3, upLevel())), new IntCb() {
+                public void on(int i) { command("upscale", String.valueOf(i), ""); }
+            });
+        } });
         labels.add("4K  " + T.t("4K / UHD mode") + ": " + T.t(uhdAuto() ? "Auto" : "Off") + (uhdActive ? "  (" + T.t("now 4K") + ")" : ""));
         acts.add(new Runnable() { public void run() { command("uhd", uhdAuto() ? "1" : "0", ""); } });
         labels.add("🔊  " + T.t("Dolby / DTS to soundbar (passthrough)") + ": " + T.t(Store.getBool("spdif", false) ? "On" : "Off"));
@@ -4010,6 +4118,12 @@ public class PlayerActivity extends AppCompatActivity {
                     Store.putInt("dialog", "1".equals(v) || "true".equals(v) ? 2 : 0);
                     Store.putBool("night", dialogLevel() > 0);
                     return "🗣 " + T.t("Clear dialogue (quiet voices, loud music)") + ": " + dialogName(dialogLevel());
+                case "upscale": {
+                    int ul = Math.max(0, Math.min(3, Integer.parseInt(v.trim())));
+                    Store.putInt("upscale", ul);
+                    upGaveUp = false;
+                    return "🔍 " + T.t("Upscale to 4K") + ": " + T.t(UP_NAMES[ul]);
+                }
                 case "uhd":
                     Store.putInt("uhd", "1".equals(v) ? 1 : 0);
                     return "4K / UHD mode: " + T.t(uhdAuto() ? "Auto" : "Off");
@@ -4082,6 +4196,13 @@ public class PlayerActivity extends AppCompatActivity {
             case "level":
             case "spdif":
                 restartEngine();
+                break;
+            case "upscale":
+                if (up != null && wantUpscale()) {                     // other level: draw again with it
+                    detachVideo();
+                    attachVideo();
+                    handler.postDelayed(this::applyFit, 300);
+                } else switchVideoOutput();
                 break;
             case "uhd": {                                              // continue where we are, the new way
                 Store.Item ci = current();
@@ -4336,6 +4457,7 @@ public class PlayerActivity extends AppCompatActivity {
         o.put("level", Store.getBool("level", false));
         o.put("afr", Store.getBool("afr", false));
         o.put("uhd", uhdAuto());
+        o.put("upscale", upLevel());
         o.put("spdif", Store.getBool("spdif", false));
         o.put("quality", Store.getInt("quality", 0));
         JSONObject eq = new JSONObject();
