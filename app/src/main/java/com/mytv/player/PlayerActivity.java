@@ -867,8 +867,61 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean textureOut;                    // video drawn into a TextureView (only for the brightness boost)
     private boolean swHintShown;
 
-    private static boolean wantTexture() {
+    private boolean wantTexture() {
+        if (uhdActive) return false;          // 4K: straight to the screen (a TextureView would cut it to 1080p and lose HDR)
         return Store.getInt("bright", 100) > 100 || VideoEnhance.needsTexture();   // ✨ the enhancer's colour matrix too
+    }
+
+    // ===================================================================== 4K / UHD
+    /** The playing video is 4K (or wider than 1080p): video chip decoding, direct output, 4K screen mode, bigger buffer. */
+    private boolean uhdActive;
+    private int uhdRestarts;
+    private String uhdShownFor = "";
+
+    /** 4K mode: Auto (default) — or Off. */
+    static boolean uhdAuto() {
+        return Store.getInt("uhd", 0) == 0;
+    }
+
+    /** The name says 4K: 2160p / 4K / UHD. */
+    static boolean uhdHint(String u) {
+        if (u == null) return false;
+        String l = Uri.decode(u).toLowerCase(Locale.US);
+        return l.contains("2160") || l.matches(".*[^a-z0-9]4k[^a-z0-9].*") || l.contains("uhd");
+    }
+
+    /** The biggest screen mode this TV has (physical height), e.g. 2160 for a 4K TV. */
+    private int screenMaxHeight() {
+        try {
+            int mx = 0;
+            for (android.view.Display.Mode md : getWindowManager().getDefaultDisplay().getSupportedModes())
+                mx = Math.max(mx, Math.min(md.getPhysicalWidth(), md.getPhysicalHeight()));
+            return mx;
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
+    private boolean screenHdr() {
+        try {
+            android.view.Display.HdrCapabilities c = getWindowManager().getDefaultDisplay().getHdrCapabilities();
+            return c != null && c.getSupportedHdrTypes() != null && c.getSupportedHdrTypes().length > 0;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** A short note the first time a 4K video plays. */
+    private void uhdNote(Store.Item it, int h) {
+        if (it == null || it.u.equals(uhdShownFor)) return;
+        uhdShownFor = it.u;
+        int sm = screenMaxHeight();
+        String q = h >= 2000 ? "4K" : h + "p";
+        String msg = q + " · " + T.t("video chip decoding, direct picture");
+        if (sm > 0 && sm < 2000) msg += " · " + T.t("this screen shows it at") + " " + sm + "p";
+        else if (screenHdr()) msg += " · HDR";
+        if (Store.getInt("bright", 100) > 100 || VideoEnhance.needsTexture()) msg += "\n" + T.t("Brightness boost / picture style paused for 4K");
+        osd(msg);
     }
 
     /** Hooks the video to the screen: a SurfaceView normally (fastest, like VLC), a TextureView for the boost. */
@@ -943,7 +996,18 @@ public class PlayerActivity extends AppCompatActivity {
             if (h <= 0) return;
             String k = "vh_" + Thumbs.key(it.u);
             if (Store.getInt(k, 0) != h) Store.putInt(k, h);
-            String want = VideoEnhance.filterKey(this, h, Store.getInt("hw", 0) == 1);
+            if (uhdAuto() && h >= 1440 && !uhdActive && uhdRestarts < 1 && !channelMode()) {   // 4K found: open it the 4K way
+                uhdRestarts++;
+                enhRestarts = 1;
+                final long at0 = Math.max(0, mp.getTime());
+                final List<String> subs0 = new ArrayList<>(addedSubs);
+                handler.post(() -> startMedia(it, at0, subs0));
+                return;
+            }
+            if (uhdActive && h < 1440) uhdActive = false;               // the name said 4K, the video isn't
+            if (uhdActive) uhdNote(it, h);
+            applyAfr();                                                 // screen mode: 4K and / or the video's frame rate
+            String want = VideoEnhance.filterKey(this, h, Store.getInt("hw", 0) == 1 && !uhdActive);
             if (!want.equals(enhKey) && enhRestarts < 1 && !channelMode()) {
                 enhRestarts++;
                 final long at = Math.max(0, mp.getTime());
@@ -1444,6 +1508,7 @@ public class PlayerActivity extends AppCompatActivity {
         o.add("--http-reconnect");
         o.add("--avcodec-skiploopfilter=1");      // VLC for Android's default: keeps software-decoded HD smooth
         o.add("--audio-time-stretch");
+        if (Store.getBool("spdif", false)) o.add("--spdif");       // Dolby / DTS sent as-is to the TV / soundbar (HDMI ARC)
         List<String> af = new ArrayList<>();
         int dl = dialogLevel();
         if (dl > 0) {
@@ -1851,7 +1916,8 @@ public class PlayerActivity extends AppCompatActivity {
     private void applyAfr() {
         if (mp == null || android.os.Build.VERSION.SDK_INT < 23) return;
         WindowManager.LayoutParams lp = getWindow().getAttributes();
-        if (!Store.getBool("afr", false) || channelMode()) {
+        boolean afr = Store.getBool("afr", false) && !channelMode();
+        if (!afr && !uhdActive) {
             if (lp.preferredDisplayModeId != 0) {
                 lp.preferredDisplayModeId = 0;
                 getWindow().setAttributes(lp);
@@ -1862,25 +1928,50 @@ public class PlayerActivity extends AppCompatActivity {
             IMedia.Track t = mp.getCurrentVideoTrack();
             if (!(t instanceof IMedia.VideoTrack)) return;
             IMedia.VideoTrack v = (IMedia.VideoTrack) t;
-            if (v.frameRateNum <= 0 || v.frameRateDen <= 0) return;
-            float fps = (float) v.frameRateNum / v.frameRateDen;
+            float fps = v.frameRateNum > 0 && v.frameRateDen > 0 ? (float) v.frameRateNum / v.frameRateDen : 0;
             android.view.Display d = getWindowManager().getDefaultDisplay();
             android.view.Display.Mode cur = d.getMode(), best = null;
+            // resolution: 4K video on a 4K TV whose screen runs at 1080p → the 4K mode; otherwise stay
+            int wantW = cur.getPhysicalWidth(), wantH = cur.getPhysicalHeight();
+            if (uhdActive && Math.min(wantW, wantH) < 2000) {
+                for (android.view.Display.Mode md : d.getSupportedModes())
+                    if (Math.min(md.getPhysicalWidth(), md.getPhysicalHeight()) >= 2000) {
+                        wantW = md.getPhysicalWidth();
+                        wantH = md.getPhysicalHeight();
+                        break;
+                    }
+            }
             int bestMult = 99;
+            float bestDiff = 1e9f;
             for (android.view.Display.Mode md : d.getSupportedModes()) {
-                if (md.getPhysicalWidth() != cur.getPhysicalWidth() || md.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
-                float mult = md.getRefreshRate() / fps;
-                int k = Math.round(mult);
-                if (k < 1 || Math.abs(mult - k) > 0.01f * k) continue;
-                if (k < bestMult) {
-                    bestMult = k;
-                    best = md;
+                if (md.getPhysicalWidth() != wantW || md.getPhysicalHeight() != wantH) continue;
+                if (afr && fps > 0) {                                   // the video's frame rate (24p → 24 / 48 Hz…)
+                    float mult = md.getRefreshRate() / fps;
+                    int k = Math.round(mult);
+                    if (k < 1 || Math.abs(mult - k) > 0.01f * k) continue;
+                    if (k < bestMult) {
+                        bestMult = k;
+                        best = md;
+                    }
+                } else {                                                // same refresh rate as now, just the resolution
+                    float diff = Math.abs(md.getRefreshRate() - cur.getRefreshRate());
+                    if (diff < bestDiff) {
+                        bestDiff = diff;
+                        best = md;
+                    }
                 }
+            }
+            if (best == null && afr && (wantW != cur.getPhysicalWidth())) {   // 4K without a matching rate: 4K at any rate
+                for (android.view.Display.Mode md : d.getSupportedModes())
+                    if (md.getPhysicalWidth() == wantW && md.getPhysicalHeight() == wantH
+                            && (best == null || Math.abs(md.getRefreshRate() - cur.getRefreshRate()) < Math.abs(best.getRefreshRate() - cur.getRefreshRate())))
+                        best = md;
             }
             if (best != null && best.getModeId() != cur.getModeId()) {
                 lp.preferredDisplayModeId = best.getModeId();
                 getWindow().setAttributes(lp);
-                osd(String.format(Locale.US, "🎞 %.3f fps → %.2f Hz", fps, best.getRefreshRate()));
+                osd(String.format(Locale.US, "%s%dp · %.2f Hz", afr && fps > 0 ? String.format(Locale.US, "%.3f fps → ", fps) : "",
+                        Math.min(best.getPhysicalWidth(), best.getPhysicalHeight()), best.getRefreshRate()));
             }
         } catch (Throwable ignored) {
         }
@@ -2066,15 +2157,23 @@ public class PlayerActivity extends AppCompatActivity {
             return;
         }
         if (startMs > 0) m.addOption(String.format(Locale.US, ":start-time=%.2f", startMs / 1000.0));
-        if (Store.getInt("hw", 0) == 1) m.setHWDecoderEnabled(false, false);
-        if (it.u.contains(":" + RemoteService.PORT + "/torrent/")) m.addOption(":network-caching=8000");   // (also from a phone)
+        if (!it.u.equals(enhUrl)) uhdRestarts = 0;
+        int knownH = Store.getInt("vh_" + Thumbs.key(it.u), 0);
+        uhdActive = uhdAuto() && !channelMode() && (knownH >= 1440 || (knownH == 0 && uhdHint(it.u)));
+        if (uhdActive) {
+            m.setHWDecoderEnabled(true, false);                     // 4K: only the TV's video chip can decode it
+            if (it.u.startsWith("http") && !it.u.contains("/torrent/"))
+                m.addOption(":network-caching=" + Math.max(Store.getInt("cache", 2000), 6000));   // 40–80 Mbps needs a deeper buffer
+            m.addOption(":file-caching=2000");
+        } else if (Store.getInt("hw", 0) == 1) m.setHWDecoderEnabled(false, false);
+        if (it.u.contains(":" + RemoteService.PORT + "/torrent/")) m.addOption(":network-caching=" + (uhdActive ? 12000 : 8000));   // (also from a phone)
         {                                                            // ✨ crispness / noise reduction (software decoder only)
             if (!it.u.equals(enhUrl)) {
                 enhUrl = it.u;
                 enhRestarts = 0;
             }
             int vh = Store.getInt("vh_" + Thumbs.key(it.u), 0);
-            boolean sw = Store.getInt("hw", 0) == 1;
+            boolean sw = Store.getInt("hw", 0) == 1 && !uhdActive;      // 4K: no CPU filters (they'd force software decoding)
             if (!it.u.contains("/zhboost/"))                         // (a phone boost stream is enhanced on the phone)
                 for (String op : VideoEnhance.mediaOptions(this, vh, sw)) m.addOption(op);
             enhKey = VideoEnhance.filterKey(this, vh, sw);
@@ -2096,6 +2195,10 @@ public class PlayerActivity extends AppCompatActivity {
             }
             m.addOption(":http-user-agent=" + ua);
             if (ref != null) m.addOption(":http-referrer=" + ref);
+        }
+        if (viewsAttached && textureOut != wantTexture()) {          // 4K ↔ normal: the right picture output first
+            mp.detachViews();
+            attachVideo();
         }
         mp.setMedia(m);
         m.release();
@@ -3235,6 +3338,10 @@ public class PlayerActivity extends AppCompatActivity {
         acts.add(new Runnable() { public void run() { command("level", Store.getBool("level", false) ? "0" : "1", ""); } });
         labels.add("🎞  " + T.t("Auto frame-rate (smooth 24p)") + ": " + T.t(Store.getBool("afr", false) ? "On" : "Off"));
         acts.add(new Runnable() { public void run() { command("afr", Store.getBool("afr", false) ? "0" : "1", ""); } });
+        labels.add("4K  " + T.t("4K / UHD mode") + ": " + T.t(uhdAuto() ? "Auto" : "Off") + (uhdActive ? "  (" + T.t("now 4K") + ")" : ""));
+        acts.add(new Runnable() { public void run() { command("uhd", uhdAuto() ? "1" : "0", ""); } });
+        labels.add("🔊  " + T.t("Dolby / DTS to soundbar (passthrough)") + ": " + T.t(Store.getBool("spdif", false) ? "On" : "Off"));
+        acts.add(new Runnable() { public void run() { command("spdif", Store.getBool("spdif", false) ? "0" : "1", ""); } });
         labels.add("☀  " + T.t("Brightness: ") + Store.getInt("bright", 100) + "%");
         acts.add(new Runnable() { public void run() {
             stepper(T.t("Brightness: "), Store.getInt("bright", 100), 5, 10, 150, 100, new Fmt() {
@@ -3903,6 +4010,12 @@ public class PlayerActivity extends AppCompatActivity {
                     Store.putInt("dialog", "1".equals(v) || "true".equals(v) ? 2 : 0);
                     Store.putBool("night", dialogLevel() > 0);
                     return "🗣 " + T.t("Clear dialogue (quiet voices, loud music)") + ": " + dialogName(dialogLevel());
+                case "uhd":
+                    Store.putInt("uhd", "1".equals(v) ? 1 : 0);
+                    return "4K / UHD mode: " + T.t(uhdAuto() ? "Auto" : "Off");
+                case "spdif":
+                    Store.putBool("spdif", "1".equals(v) || "true".equals(v));
+                    return T.t("Dolby / DTS to soundbar (passthrough)") + ": " + T.t(Store.getBool("spdif", false) ? "On" : "Off");
                 case "level":
                 case "afr":
                     Store.putBool(c, "1".equals(v) || "true".equals(v));
@@ -3967,8 +4080,15 @@ public class PlayerActivity extends AppCompatActivity {
             case "dialog":
             case "night":
             case "level":
+            case "spdif":
                 restartEngine();
                 break;
+            case "uhd": {                                              // continue where we are, the new way
+                Store.Item ci = current();
+                uhdRestarts = 1;
+                if (ci != null && mp != null) startMedia(ci, Math.max(0, mp.getTime()), new ArrayList<>(addedSubs));
+                break;
+            }
             case "afr":
                 applyAfr();
                 break;
@@ -4215,6 +4335,8 @@ public class PlayerActivity extends AppCompatActivity {
         o.put("dialog", dialogLevel());
         o.put("level", Store.getBool("level", false));
         o.put("afr", Store.getBool("afr", false));
+        o.put("uhd", uhdAuto());
+        o.put("spdif", Store.getBool("spdif", false));
         o.put("quality", Store.getInt("quality", 0));
         JSONObject eq = new JSONObject();
         eq.put("on", Store.getBool("eq_on", false));
