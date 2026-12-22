@@ -54,6 +54,10 @@ public final class TrackerList {
 
     /** Hardcoded fallback — used only when there is no cached list and the network is offline. */
     private static final String[] FALLBACK = {
+        // by address first: these still work when the internet provider blocks tracker names
+        "udp://93.158.213.92:1337/announce",
+        "udp://185.243.218.213:80/announce",
+        "udp://89.234.156.205:451/announce",
         "udp://open.stealth.si:80/announce",
         "udp://tracker.torrent.eu.org:451/announce",
         "udp://open.demonii.com:1337/announce",

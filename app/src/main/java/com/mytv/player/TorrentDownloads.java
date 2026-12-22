@@ -378,8 +378,12 @@ public final class TorrentDownloads {
             d.peers = peers;
             d.seeds = seeds;
             long mins = (System.currentTimeMillis() - d.metaSince) / 60000;
+            long nodes = dhtNodes();
             d.state = (peers == 0 ? "Finding peers…" : "Getting torrent info from " + peers + " peers…")
-                    + " · DHT " + dhtNodes() + " nodes" + (mins > 0 ? " · " + mins + " min" : "");
+                    + " · DHT " + nodes + " nodes" + (mins > 0 ? " · " + mins + " min" : "");
+            if (peers == 0 && nodes == 0 && mins >= 3)                 // nothing at all for 3 minutes: the network blocks it
+                d.state = "No connection to the torrent network (" + mins + " min) — your internet provider may block torrents."
+                        + " Try: TV/phone Settings → Private DNS = dns.google, or a VPN";
             if (boostOn() && peers < 5 && System.currentTimeMillis() - d.lastBoost > 90 * 1000L) boostNow(d);
             return false;
         }
@@ -712,10 +716,41 @@ public final class TorrentDownloads {
                 }
                 totalDown = down;
                 totalUp = upAll;
+                keepAwake(!active.isEmpty());
                 applyLimits(active);
                 TorrentNotify.update(app, all(), down, upAll);
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    private static android.os.PowerManager.WakeLock wake;
+    private static android.net.wifi.WifiManager.WifiLock wifiLock;
+
+    /** While something downloads: CPU and Wi-Fi stay on (a sleeping screen doesn't stop the download). */
+    private static void keepAwake(boolean on) {
+        try {
+            if (on) {
+                if (wake == null) {
+                    android.os.PowerManager pm = (android.os.PowerManager) app.getSystemService(Context.POWER_SERVICE);
+                    wake = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "zhplay:torrent");
+                    wake.setReferenceCounted(false);
+                }
+                wake.acquire(10 * 60 * 1000L);                          // renewed every loop (3 s), never stuck on
+                if (wifiLock == null) {
+                    android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) app.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                    if (wm != null) {
+                        //noinspection deprecation
+                        wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "zhplay:torrent");
+                        wifiLock.setReferenceCounted(false);
+                    }
+                }
+                if (wifiLock != null && !wifiLock.isHeld()) wifiLock.acquire();
+            } else {
+                if (wake != null && wake.isHeld()) wake.release();
+                if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -785,10 +820,15 @@ public final class TorrentDownloads {
             for (int x : files) if (x >= 0 && x < pr.length) pr[x] = Priority.DEFAULT;
             return pr;
         }
+        boolean any = false;
         for (int i = 0; i < fs.numFiles(); i++) {
             String n = fs.fileName(i);
-            if (Formats.isVideo(n) || Formats.isAudio(n) || Formats.isSub(n)) pr[i] = Priority.DEFAULT;
+            if (Formats.isVideo(n) || Formats.isAudio(n) || Formats.isSub(n)) {
+                pr[i] = Priority.DEFAULT;
+                any = true;
+            }
         }
+        if (!any) for (int i = 0; i < pr.length; i++) pr[i] = Priority.DEFAULT;   // no known video inside: take everything
         return pr;
     }
 

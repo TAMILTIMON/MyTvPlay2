@@ -130,6 +130,7 @@ public final class TorrentEngine {
             SettingsPack sp = new SettingsPack();
             sp.connectionsLimit(200);
             sp.activeDownloads(3);
+            tune(sp);                                                // find peers even when the internet provider blocks some
             SessionManager s = new SessionManager(false);
             s.addListener(new org.libtorrent4j.AlertListener() {
                 public int[] types() {
@@ -165,6 +166,64 @@ public final class TorrentEngine {
             }, "resume-saver").start();
         }
         return session;
+    }
+
+    /**
+     * The engine's network settings — like BitTorrent / µTorrent, not a blank pack:
+     * several DHT entry points (by name AND by address: internet providers often block the names),
+     * every way of finding peers on, all trackers asked at once, encrypted connections preferred
+     * (some providers slow down plain torrent traffic). By name through reflection: nothing breaks if a
+     * name is missing in this engine version.
+     */
+    static void tune(SettingsPack sp) {
+        setS(sp, "dht_bootstrap_nodes", "dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881,"
+                + "dht.transmissionbt.com:6881,dht.aelitis.com:6881,router.silotis.us:6881,"
+                + "185.157.221.247:25401,67.215.246.10:6881,82.221.103.244:6881,87.98.162.88:6881,212.129.33.59:6881");
+        setB(sp, "enable_dht", true);
+        setB(sp, "enable_lsd", true);                                 // other ZH devices / PCs on the same Wi-Fi
+        setB(sp, "enable_upnp", true);
+        setB(sp, "enable_natpmp", true);
+        setB(sp, "enable_outgoing_utp", true);
+        setB(sp, "enable_incoming_utp", true);
+        setB(sp, "announce_to_all_trackers", true);                   // don't wait for one tracker after another
+        setB(sp, "announce_to_all_tiers", true);
+        setB(sp, "prefer_rc4", true);                                 // encrypted: harder to slow down
+        setI(sp, "out_enc_policy", 1);                                // pe_enabled
+        setI(sp, "in_enc_policy", 1);
+        setI(sp, "allowed_enc_level", 3);                             // plaintext or RC4 — whatever the peer can
+        setI(sp, "alert_mask", 1 | 2 | 4 | 8 | 16 | 32 | 64 | 256 | 512 | 1024 | 2048);   // errors, peers, storage, trackers, DHT, stats
+        setI(sp, "max_failcount", 2);
+        setI(sp, "min_reconnect_time", 10);
+        setI(sp, "peer_connect_timeout", 10);
+        setI(sp, "torrent_connect_boost", 30);                        // connect to many peers right away
+        setI(sp, "connection_speed", 50);
+    }
+
+    private static int code(String kind, String name) throws Exception {
+        Class<?> c = Class.forName("org.libtorrent4j.swig.settings_pack$" + kind);
+        Object v = c.getField(name).get(null);
+        return (Integer) v.getClass().getMethod("swigValue").invoke(v);
+    }
+
+    private static void setS(SettingsPack sp, String name, String v) {
+        try {
+            sp.getClass().getMethod("setString", int.class, String.class).invoke(sp, code("string_types", name), v);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void setB(SettingsPack sp, String name, boolean v) {
+        try {
+            sp.getClass().getMethod("setBoolean", int.class, boolean.class).invoke(sp, code("bool_types", name), v);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void setI(SettingsPack sp, String name, int v) {
+        try {
+            sp.getClass().getMethod("setInteger", int.class, int.class).invoke(sp, code("int_types", name), v);
+        } catch (Throwable ignored) {
+        }
     }
 
     private volatile java.util.concurrent.CountDownLatch resumeSaved = new java.util.concurrent.CountDownLatch(0);
