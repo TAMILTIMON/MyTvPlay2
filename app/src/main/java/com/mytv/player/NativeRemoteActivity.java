@@ -1972,7 +1972,7 @@ public class NativeRemoteActivity extends AppCompatActivity {
         presetBtn = btn("Preset", true, v -> pickPreset());
         er.addView(presetBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
         e.addView(er);
-        full(e, btn(T.t("Pro equalizer (like Music) — open on the TV"), false, v -> cmd("proeq", "")));
+        full(e, btn(T.t("Equalizer Pro — adjust the TV's sound from this phone"), true, v -> TvFxSync.open(this, ip)));
         {                                                           // 🚀 this phone plays the movie for the TV
             LinearLayout pb = card(p, "🚀 " + T.t("Phone boost — this phone plays for the TV"));
             label(pb, T.t("The phone reads the movie (Seedr, torrent, any link), enhances it and sends the TV an easy stream. Smooth on small TVs; the LED strip still follows the picture."));

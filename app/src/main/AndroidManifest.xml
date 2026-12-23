@@ -636,8 +636,7 @@
 
         <activity
             android:name=".PowerEqActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+            android:exported="false" />
 
         <activity
             android:name=".MusicActivity"

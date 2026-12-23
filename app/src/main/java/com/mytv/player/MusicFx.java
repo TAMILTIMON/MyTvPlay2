@@ -15,6 +15,8 @@ public final class MusicFx {
     public static final FxEngine M = new FxEngine("mfx_");
     /** The video player's engine (settings "vfx_…"): its own EQ, presets in common. */
     public static final FxEngine VIDEO = new FxEngine("vfx_");
+    /** On the phone: a copy of the TV video player's settings; every change goes to the TV (TvFxSync). */
+    public static final FxEngine TV = new FxEngine("tvfx_");
 
     public static final int[] FREQS = FxEngine.FREQS;
     public static final String[] LABELS = FxEngine.LABELS;

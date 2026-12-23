@@ -660,6 +660,15 @@ public class WebServer extends NanoHTTPD {
                     ZhLauncherActivity.Wall.changed();
                     return msg(fg ? "Depth layer saved" : "Wallpaper saved on the TV");
                 }
+                case "/vfx": {                                        // 🎚 Equalizer Pro for the video player, from the phone
+                    if (!val(p, "get").isEmpty()) {
+                        JSONObject o = new JSONObject();
+                        o.put("ok", true).put("state", TvFxSync.state("vfx_"));
+                        return json(o.toString());
+                    }
+                    String r = TvFxSync.receive(val(p, "s"));
+                    return "ok".equals(r) ? json("{\"ok\":true}") : fail(r);
+                }
                 case "/wallcfg": {                                    // style · color · dim · depth · layout · clear
                     if (!val(p, "clear").isEmpty()) {
                         ZhLauncherActivity.Wall.clear(ctx);

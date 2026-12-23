@@ -39,6 +39,13 @@ public class PowerEqActivity extends AppCompatActivity {
     private int tab;
     private Button presetBtn, onBtn;
     static final String EXTRA_VIDEO = "video_eq";
+    static final String EXTRA_TV = "tv_eq";
+    /** On the phone, for the TV's video player: changes go to the TV live (TvFxSync). */
+    private boolean forTv;
+
+    static void openTv(android.app.Activity a) {
+        a.startActivity(new android.content.Intent(a, PowerEqActivity.class).putExtra(EXTRA_TV, true));
+    }
     /** Which player's sound this screen sets: the music player's or the video player's. */
     private FxEngine fx = MusicFx.M;
     private boolean video;
@@ -75,7 +82,12 @@ public class PowerEqActivity extends AppCompatActivity {
         Ui.apply(this);
         super.onCreate(b);
         video = getIntent().getBooleanExtra(EXTRA_VIDEO, false);
-        fx = video ? MusicFx.VIDEO : MusicFx.M;
+        forTv = getIntent().getBooleanExtra(EXTRA_TV, false);
+        fx = forTv ? MusicFx.TV : video ? MusicFx.VIDEO : MusicFx.M;
+        if (forTv) video = true;
+        // phones: upright; TVs: the TV's own landscape (it used to open sideways on the TV)
+        setRequestedOrientation(Ui.isTv(this) ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         ScrollView sv = new ScrollView(this);
@@ -90,7 +102,7 @@ public class PowerEqActivity extends AppCompatActivity {
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(UiKit.darkButton(this, "arrow-left", 42, false, v -> finish()));
         TextView title = Ui.text(this, 20, Color.WHITE, true);
-        title.setText("  " + T.t(video ? "Video equalizer" : "Equalizer"));
+        title.setText("  " + T.t(forTv ? "TV sound · Equalizer Pro" : video ? "Video equalizer" : "Equalizer"));
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         onBtn = new Button(this);
         onBtn.setAllCaps(false);
@@ -453,6 +465,10 @@ public class PowerEqActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------------ live spectrum (Android's audio visualizer)
     private void updateSpectrumHint() {
+        if (forTv) {                                                 // the sound plays on the TV, not here
+            spectrumHint.setText("  " + T.t("Changes play on the TV right away"));
+            return;
+        }
         boolean ok = Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         spectrumHint.setText(ok ? "  " + T.t("Live spectrum") : "  " + T.t("Tap to show the live spectrum"));
         if (ok) startSpectrum();

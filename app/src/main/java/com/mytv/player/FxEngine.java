@@ -281,6 +281,10 @@ public final class FxEngine {
 
     /** Applies the saved settings. Cheap enough to call while a slider moves. */
     public synchronized void apply() {
+        if (this == MusicFx.TV) {                                   // phone working the TV: send, nothing to play here
+            TvFxSync.push();
+            return;
+        }
         Runnable oc = this == MusicFx.M ? MusicFx.onChange : null;   // the browser follows the music EQ
         if (oc != null) oc.run();
         boolean on = on();

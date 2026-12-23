@@ -680,6 +680,11 @@ public class Store {
         }
     }
 
+    /** Is this setting saved (not just its default)? */
+    public static boolean has(String k) {
+        return setPrefs != null && k != null && setPrefs.contains(k);
+    }
+
     /** Forget one setting: the next read gets its default again (Browser settings → Reset). */
     public static void remove(String k) {
         if (setPrefs == null || k == null) return;
