@@ -328,6 +328,11 @@ public class ZhLauncherActivity extends Activity {
     void render() {
         lite = ZhHomeExtras.lite(this);
         keepViews.clear();
+        heroBox = null;
+        heroImg = null;
+        fgView = null;
+        heroViews.clear();
+        kidsHi = null;
         tintView = null;
         clockBox = null;
         kwFirst = null;
@@ -403,6 +408,7 @@ public class ZhLauncherActivity extends Activity {
             wallView.addView(d, new FrameLayout.LayoutParams(-1, -1));
         }
         addTint();
+        addHeroBackdrop();
         View topFade = new View(this);                    // keeps the clock readable on bright photos
         topFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x61000000, 0x00000000}));
         keep(topFade);
@@ -445,11 +451,13 @@ public class ZhLauncherActivity extends Activity {
             fg.setScaleType(ImageView.ScaleType.CENTER_CROP);
             fg.setImageBitmap(fgBmp);
             keep(fg);
+            fgView = fg;
             wallView.addView(fg, new FrameLayout.LayoutParams(-1, -1));
         }
 
-        // ---- Now playing, top left
+        // ---- Now playing, top left · the focused show's words
         nowCard(Gravity.TOP | Gravity.START, dp(32), dp(22));
+        addHeroText(dp(110));
 
         // ---- frosted bar: favourites
         LinearLayout dock = new LinearLayout(this);
@@ -616,6 +624,7 @@ public class ZhLauncherActivity extends Activity {
             wallView.addView(d, new FrameLayout.LayoutParams(-1, -1));
         }
         addTint();
+        addHeroBackdrop();
         View topFade = new View(this);
         topFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x80000000, 0x00000000}));
         keep(topFade);
@@ -628,6 +637,7 @@ public class ZhLauncherActivity extends Activity {
             fg.setScaleType(ImageView.ScaleType.CENTER_CROP);
             fg.setImageBitmap(fgBmp);
             keep(fg);
+            fgView = fg;
             wallView.addView(fg, new FrameLayout.LayoutParams(-1, -1));
         }
 
@@ -654,6 +664,7 @@ public class ZhLauncherActivity extends Activity {
         clockBox = tl;
         wallView.addView(tl, tll);
         nowCard(Gravity.TOP | Gravity.START, dp(44), dp(96));     // Now playing under the time
+        addHeroText(dp(156));
         showWeather();
         ZhWeather.refresh(this::showWeather);
 
@@ -936,7 +947,7 @@ public class ZhLauncherActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(18), dp(16), dp(18), dp(18));
-        card.setBackground(Ui.card(this, 0xFF1E2128, 0x22FFFFFF, 26));
+        card.setBackground(Ui.card(this, 0xE01C1E26, 0x24FFFFFF, 30));   // see-through glass (no live blur: light on 1 GB TVs)
         card.setClickable(true);
 
         // header: time · setup · StandBy faces
@@ -1081,7 +1092,7 @@ public class ZhLauncherActivity extends Activity {
         t.setPadding(dp(12), dp(8), dp(10), dp(8));
         t.setFocusable(true);
         t.setClickable(true);
-        t.setBackground(Ui.card(this, 0xFF2C3039, 0, 18));
+        t.setBackground(Ui.card(this, 0x17FFFFFF, 0, 20));
         final ImageView ic = new ImageView(this);
         ic.setImageDrawable(new UiKit.Icon(this, icon, big ? 34 : 20, Color.WHITE));
         t.addView(ic, new LinearLayout.LayoutParams(dp(big ? 40 : 24), dp(big ? 40 : 24)));
@@ -1098,7 +1109,7 @@ public class ZhLauncherActivity extends Activity {
         }
         t.addView(tx);
         t.setOnFocusChangeListener((v, has) -> {
-            v.setBackground(Ui.card(this, has ? 0xFFFFFFFF : 0xFF2C3039, 0, 18));
+            v.setBackground(Ui.card(this, has ? 0xFFFFFFFF : 0x17FFFFFF, 0, 20));
             ic.setImageDrawable(new UiKit.Icon(this, icon, big ? 34 : 20, has ? 0xFF111111 : Color.WHITE));
             tx.setTextColor(has ? 0xFF111111 : Color.WHITE);
         });
@@ -1113,9 +1124,9 @@ public class ZhLauncherActivity extends Activity {
         b.setFocusable(true);
         b.setClickable(true);
         b.setContentDescription(label);
-        b.setBackground(Ui.card(this, 0xFF2C3039, 0, 22));
+        b.setBackground(Ui.card(this, 0x17FFFFFF, 0, 22));
         b.setOnFocusChangeListener((v, has) -> {
-            v.setBackground(Ui.card(this, has ? 0xFFFFFFFF : 0xFF2C3039, 0, 22));
+            v.setBackground(Ui.card(this, has ? 0xFFFFFFFF : 0x17FFFFFF, 0, 22));
             b.setImageDrawable(new UiKit.Icon(this, icon, 20, has ? 0xFF111111 : Color.WHITE));
         });
         b.setOnClickListener(l);
@@ -1463,9 +1474,8 @@ public class ZhLauncherActivity extends Activity {
         f.setContentDescription(label);
         f.setOnClickListener(click);
         f.setOnFocusChangeListener((v, has) -> {
-            v.animate().scaleX(has ? 1.08f : 1f).scaleY(has ? 1.08f : 1f).translationZ(has && !lite ? dp(10) : 0).setDuration(lite ? 0 : 140).start();
-            v.setBackground(Ui.card(this, has ? 0x33FFFFFF : 0x1AFFFFFF, has ? Color.WHITE : 0x14FFFFFF, 16));
-            if (picture != null) v.setForeground(has ? Ui.card(this, 0, Color.WHITE, 16) : null);
+            v.setBackground(Ui.card(this, has ? 0x2EFFFFFF : 0x1AFFFFFF, 0x14FFFFFF, 16));
+            lift(v, has, glowOf(v), 16);
         });
         if (firstTile == null) firstTile = f;
         return f;
@@ -1475,6 +1485,8 @@ public class ZhLauncherActivity extends Activity {
     private View appTile(final AppEntry a, boolean fav) {
         final FrameLayout f = tile(a.label, null, 0, null, v -> openApp(a));
         f.setTag((fav ? "fav:" : "app:") + a.pkg);
+        Integer bc = BRAND.get(a.pkg);
+        if (bc != null) glows.put(f, bc);
         f.removeAllViews();
         final ImageView iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -1700,7 +1712,168 @@ public class ZhLauncherActivity extends Activity {
         }
     }
 
-    // ================================================================== extras (ZhHomeExtras)
+    // ---------------------------------------------------------------- modern focus: lift, thin ring, coloured glow
+
+    private final java.util.WeakHashMap<View, Integer> glows = new java.util.WeakHashMap<>();
+
+    private int glowOf(View v) {
+        Integer g = glows.get(v);
+        return g != null ? g : ZhHomeExtras.accent();
+    }
+
+    /** Focused: a little bigger and higher, a thin white ring, a soft glow in the tile's own colour. */
+    private void lift(View v, boolean has, int glow, float radius) {
+        v.animate().scaleX(has ? 1.07f : 1f).scaleY(has ? 1.07f : 1f)
+                .translationY(has && !lite ? -dp(4) : 0).translationZ(has && !lite ? dp(18) : 0)
+                .setDuration(lite ? 0 : 160).start();
+        if (Build.VERSION.SDK_INT >= 28) {
+            v.setOutlineSpotShadowColor(has ? glow : Color.BLACK);
+            v.setOutlineAmbientShadowColor(has ? glow : Color.BLACK);
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            if (has) {
+                GradientDrawable ring = new GradientDrawable();
+                ring.setCornerRadius(dp(radius));
+                ring.setStroke(dp(2), 0xEBFFFFFF);
+                v.setForeground(ring);
+            } else v.setForeground(null);
+        }
+    }
+
+    /** The main colour of a picture (1 × 1 copy), for the glow. */
+    private static int avgColour(Drawable d, int def) {
+        try {
+            if (d instanceof android.graphics.drawable.BitmapDrawable) {
+                Bitmap b = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+                if (b != null) {
+                    Bitmap one = Bitmap.createScaledBitmap(b, 1, 1, true);
+                    int c = one.getPixel(0, 0) | 0xFF000000;
+                    if (one != b) one.recycle();
+                    float[] hsv = new float[3];
+                    Color.colorToHSV(c, hsv);
+                    hsv[1] = Math.min(1f, hsv[1] * 1.4f);
+                    hsv[2] = Math.max(0.6f, hsv[2]);
+                    return Color.HSVToColor(hsv);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return def;
+    }
+
+    // ---------------------------------------------------------------- hero: the focused show, big (Google TV-like)
+
+    private ImageView heroImg;
+    private View fgView;                                  // the person in front of the clock (depth wallpaper)
+    private View heroShade;
+    private LinearLayout heroBox;
+    private TextView heroApp, heroTitle, heroSub;
+    private View heroFill;
+    private ZhHomeExtras.Card heroCard;
+    private final List<View> heroViews = new ArrayList<>();
+
+    /** Behind everything but the photo: the show's picture and a shade for the words (not in light mode). */
+    private void addHeroBackdrop() {
+        heroImg = null;
+        heroShade = null;
+        heroCard = null;
+        heroViews.clear();
+        if (lite || !ZhHomeExtras.kwOn()) return;
+        heroImg = new ImageView(this);
+        heroImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        heroImg.setAlpha(0f);
+        wallView.addView(heroImg, new FrameLayout.LayoutParams(-1, -1));
+        heroShade = new View(this);
+        heroShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xEB05080C, 0x8C05080C, 0x0005080C}));
+        heroShade.setAlpha(0f);
+        wallView.addView(heroShade, new FrameLayout.LayoutParams(-1, -1));
+        heroViews.add(heroImg);
+        heroViews.add(heroShade);
+    }
+
+    /** The words: app, big title, episode / time left, progress. Left side, under the top bar. */
+    private void addHeroText(int top) {
+        heroBox = new LinearLayout(this);
+        heroBox.setOrientation(LinearLayout.VERTICAL);
+        heroBox.setAlpha(0f);
+        heroApp = Ui.text(this, 13, Color.WHITE, true);
+        heroApp.setLetterSpacing(0.15f);
+        heroBox.addView(heroApp);
+        heroTitle = Ui.text(this, 48, Color.WHITE, true);
+        heroTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        heroTitle.setLetterSpacing(-0.02f);
+        heroTitle.setMaxLines(2);
+        heroTitle.setEllipsize(TextUtils.TruncateAt.END);
+        heroTitle.setShadowLayer(dp(10), 0, dp(1), 0x80000000);
+        heroTitle.setPadding(0, dp(6), 0, dp(6));
+        heroBox.addView(heroTitle);
+        heroSub = Ui.text(this, 16, 0xD9FFFFFF, false);
+        heroBox.addView(heroSub);
+        FrameLayout bar = new FrameLayout(this);
+        bar.setBackground(Ui.card(this, 0x38FFFFFF, 0, 2));
+        heroFill = new View(this);
+        heroFill.setBackground(Ui.card(this, Color.WHITE, 0, 2));
+        bar.addView(heroFill, new FrameLayout.LayoutParams(0, dp(4)));
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(dp(300), dp(4));
+        bl.topMargin = dp(12);
+        heroBox.addView(bar, bl);
+        TextView ok = Ui.text(this, 13, 0xB3FFFFFF, false);
+        ok.setText("▶  " + T.t("OK to resume"));
+        ok.setPadding(0, dp(12), 0, 0);
+        heroBox.addView(ok);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(600), -2, Gravity.TOP | Gravity.START);
+        lp.setMargins(dp(56), top, 0, 0);
+        wallView.addView(heroBox, lp);
+        heroViews.add(heroBox);
+    }
+
+    private void showHero(ZhHomeExtras.Card k, int glow) {
+        main.removeCallbacks(heroOff);
+        if (heroBox == null) return;
+        heroCard = k;
+        String app = k.w != null ? "ZH PLAY" : String.valueOf(AppsHub.label(this, k.pkg)).toUpperCase(Locale.getDefault());
+        boolean kid = ZhHomeExtras.kids();
+        heroApp.setText(kid ? T.t("Hi! What shall we watch?") : app);
+        heroApp.setLetterSpacing(kid ? 0f : 0.15f);
+        heroApp.setTextColor(kid ? 0xFFFDE68A : glow);
+        if (kid && kidsHi != null) kidsHi.animate().alpha(0f).setDuration(lite ? 0 : 200).start();
+        heroTitle.setText(k.title);
+        String sub = k.sub;
+        int dot = sub.indexOf(" · ");
+        heroSub.setText(dot > 0 && k.w == null ? sub.substring(dot + 3) : sub);
+        if (k.dur > 0 && k.pos > 0) {
+            heroFill.getLayoutParams().width = (int) (dp(300) * Math.min(1f, (float) k.pos / k.dur));
+            heroFill.requestLayout();
+            ((View) heroFill.getParent()).setVisibility(View.VISIBLE);
+        } else ((View) heroFill.getParent()).setVisibility(View.GONE);
+        long d = lite ? 0 : 260;
+        heroBox.animate().alpha(1f).setDuration(d).start();
+        if (clockBox != null && !cinema() && !ZhHomeExtras.kids()) clockBox.animate().alpha(0f).setDuration(d).start();
+        if (heroImg != null && fgView != null) fgView.animate().alpha(0f).setDuration(d).start();   // the show's picture is in front now
+        if (heroImg != null) {
+            if (!k.poster.isEmpty()) {
+                heroImg.setImageDrawable(null);
+                ZhHomeExtras.poster(this, k.poster, Math.min(1280, getResources().getDisplayMetrics().widthPixels / 2 + 320), heroImg);
+                heroImg.animate().alpha(1f).setDuration(d).start();
+            } else heroImg.animate().alpha(0f).setDuration(d).start();
+            heroShade.animate().alpha(1f).setDuration(d).start();
+        }
+    }
+
+    private final Runnable heroOff = this::hideHero;
+
+    private void hideHero() {
+        heroCard = null;
+        long d = lite ? 0 : 220;
+        for (View v : heroViews) v.animate().alpha(0f).setDuration(d).start();
+        if (clockBox != null && !faded) clockBox.animate().alpha(1f).setDuration(d).start();
+        if (fgView != null) fgView.animate().alpha(1f).setDuration(d).start();     // the clock behind the person again
+        if (kidsHi != null && kidsHi.isAttachedToWindow() && !faded) kidsHi.animate().alpha(1f).setDuration(d).start();
+    }
+
+    // ---------------------------------------------------------------- extras (ZhHomeExtras)
+
+    // ================================================================== extras (ZhHomeExtras) — rows
 
     private boolean kwHasZh;                              // the Keep watching row already shows ZH Play's own
 
@@ -1810,6 +1983,16 @@ public class ZhLauncherActivity extends Activity {
             c.addView(bar, bl);
         }
         f.addView(c, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        f.setBackground(Ui.card(this, 0x1AFFFFFF, 0, 16));
+        f.setOnFocusChangeListener((v, has) -> {
+            int glow = avgColour(iv.getDrawable(), ZhHomeExtras.accent());
+            lift(v, has, glow, 16);
+            if (has) showHero(k, glow);
+            else {
+                main.removeCallbacks(heroOff);
+                main.postDelayed(heroOff, 80);              // moving to another card shows that one instead
+            }
+        });
         return f;
     }
 
@@ -1828,13 +2011,13 @@ public class ZhLauncherActivity extends Activity {
         if (!Store.getBool(ZhHomeExtras.K_NP, true)) return;
         LinearLayout c = new LinearLayout(this);
         c.setGravity(Gravity.CENTER_VERTICAL);
-        c.setPadding(dp(8), dp(8), dp(8), dp(8));
-        c.setBackground(Ui.card(this, 0x99101218, 0x22FFFFFF, 16));
+        c.setPadding(dp(6), dp(6), dp(8), dp(6));
+        c.setBackground(Ui.card(this, 0x8C14161E, 0x1FFFFFFF, 26));
         npArt = new ImageView(this);
         npArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        npArt.setBackground(Ui.card(this, 0xFF2C3039, 0, 10));
+        npArt.setBackground(Ui.card(this, 0xFF2C3039, 0, 20));
         npArt.setClipToOutline(true);
-        c.addView(npArt, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        c.addView(npArt, new LinearLayout.LayoutParams(dp(40), dp(40)));
         LinearLayout tx = new LinearLayout(this);
         tx.setOrientation(LinearLayout.VERTICAL);
         tx.setPadding(dp(10), 0, dp(6), 0);
@@ -1917,6 +2100,7 @@ public class ZhLauncherActivity extends Activity {
     private void fadeOut() {
         if (!resumed || faded || fullView || wallView.getVisibility() != View.VISIBLE || panel != null) return;
         faded = true;
+        hideHero();
         for (int i = 0; i < wallView.getChildCount(); i++) {
             View v = wallView.getChildAt(i);
             if (keepViews.contains(v)) continue;
@@ -1930,13 +2114,16 @@ public class ZhLauncherActivity extends Activity {
         main.removeCallbacks(shiftRun);
         for (int i = 0; i < wallView.getChildCount(); i++) {
             View v = wallView.getChildAt(i);
-            if (keepViews.contains(v)) continue;
+            if (keepViews.contains(v) || heroViews.contains(v)) continue;
             v.animate().alpha(1f).setDuration(lite ? 0 : 250).start();
         }
         if (clockBox != null) {
             clockBox.setTranslationX(0);
             clockBox.setTranslationY(0);
         }
+        View f = getCurrentFocus();                       // back on a show: its hero again
+        if (f != null && f.getOnFocusChangeListener() != null && f.getTag() != null && String.valueOf(f.getTag()).startsWith("kw:"))
+            f.getOnFocusChangeListener().onFocusChange(f, true);
         idleReset();
     }
 
@@ -2026,13 +2213,15 @@ public class ZhLauncherActivity extends Activity {
         keep(dm);
         wallView.addView(dm, new FrameLayout.LayoutParams(-1, -1));
         addTint();
+        addHeroBackdrop();
 
         LinearLayout tl = new LinearLayout(this);
         tl.setOrientation(LinearLayout.VERTICAL);
-        clock = Ui.text(this, 40, Color.WHITE, true);
+        clock = Ui.text(this, 20, Color.WHITE, true);            // small time: the shows are the big thing
         clock.setIncludeFontPadding(false);
         tl.addView(clock);
-        date = Ui.text(this, 15, 0xCCFFFFFF, false);
+        date = Ui.text(this, 1, 0, false);
+        date.setVisibility(View.GONE);
         tl.addView(date);
         net = Ui.text(this, 1, 0, false);
         net.setVisibility(View.GONE);
@@ -2048,20 +2237,23 @@ public class ZhLauncherActivity extends Activity {
         gl.setMargins(0, dp(34), dp(40), 0);
         wallView.addView(gu, gl);
 
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.setClipChildren(false);
-        TextView hi = Ui.text(this, 26, Color.WHITE, true);
+        TextView hi = Ui.text(this, 40, Color.WHITE, true);          // shown while no show is focused
         hi.setText(T.t("Hi! What shall we watch?"));
         hi.setShadowLayer(dp(8), 0, dp(1), 0x80000000);
-        hi.setPadding(0, 0, 0, dp(14));
-        col.addView(hi);
+        FrameLayout.LayoutParams hil = new FrameLayout.LayoutParams(dp(640), -2, Gravity.TOP | Gravity.START);
+        hil.setMargins(dp(56), dp(120), 0, 0);
+        wallView.addView(hi, hil);
+        kidsHi = hi;
+        addHeroText(dp(96));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setClipChildren(false);
         Set<String> allowed = ZhHomeExtras.kidsApps();
-        View kw = kwRow(dp(220), dp(124), 6, allowed);
+        View kw = kwRow(dp(240), dp(135), 6, allowed);
         if (kw != null) {
             LinearLayout.LayoutParams kl = new LinearLayout.LayoutParams(-2, -2);
-            kl.bottomMargin = dp(16);
+            kl.bottomMargin = dp(14);
             col.addView(kw, kl);
         }
         HorizontalScrollView hs = new HorizontalScrollView(this);
@@ -2075,14 +2267,9 @@ public class ZhLauncherActivity extends Activity {
         for (AppEntry a : apps(this)) if (allowed.contains(a.pkg) && !byPkg.containsKey(a.pkg)) byPkg.put(a.pkg, a);
         int n = 0;
         for (AppEntry a : byPkg.values()) {
-            View t = appTile(a, false);
-            t.setTag("kid:" + a.pkg);
-            t.setOnLongClickListener(null);
-            t.setLongClickable(false);
-            t.setOnKeyListener(null);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(220), dp(124));
-            lp.setMargins(n == 0 ? 0 : dp(18), 0, 0, 0);
-            ar.addView(t, lp);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMargins(n == 0 ? 0 : dp(26), 0, 0, 0);
+            ar.addView(kidsAppTile(a), lp);
             n++;
         }
         if (n == 0) {
@@ -2093,8 +2280,8 @@ public class ZhLauncherActivity extends Activity {
         }
         hs.addView(ar);
         col.addView(hs);
-        FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        cl.bottomMargin = dp(44);
+        FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.START);
+        cl.setMargins(dp(46), 0, 0, dp(30));
         wallView.addView(col, cl);
 
         final Object want = hadTag;
@@ -2103,6 +2290,45 @@ public class ZhLauncherActivity extends Activity {
             if (f != null) f.requestFocus();
             else if (firstTile != null) firstTile.requestFocus();
         });
+    }
+
+    private TextView kidsHi;
+
+    /** A kids' app: its round-cornered icon with the name under it (big, easy). */
+    private View kidsAppTile(final AppEntry a) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        c.setClipChildren(false);
+        final FrameLayout box = new FrameLayout(this);
+        box.setFocusable(true);
+        box.setClickable(true);
+        box.setTag("kid:" + a.pkg);
+        box.setContentDescription(a.label);
+        box.setBackground(Ui.card(this, 0x24FFFFFF, 0, 26));
+        box.setClipToOutline(true);
+        final ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setPadding(dp(14), dp(14), dp(14), dp(14));
+        box.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        Drawable d = art.get("icon:" + a.pkg);
+        if (d != null) iv.setImageDrawable(d);
+        else bgLoadIcon(a, iv);
+        box.setOnClickListener(v -> openApp(a));
+        Integer b = BRAND.get(a.pkg);
+        glows.put(box, b != null ? b : ZhHomeExtras.accent());
+        box.setOnFocusChangeListener((v, has) -> lift(v, has, glowOf(v), 26));
+        c.addView(box, new LinearLayout.LayoutParams(dp(84), dp(84)));
+        TextView t = Ui.text(this, 13, 0xD9FFFFFF, false);
+        t.setText(a.label);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setMaxWidth(dp(110));
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, dp(8), 0, 0);
+        c.addView(t);
+        if (firstTile == null) firstTile = box;
+        return c;
     }
 
     private void grownUps() {

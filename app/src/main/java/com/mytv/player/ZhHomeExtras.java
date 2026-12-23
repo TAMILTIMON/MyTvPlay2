@@ -355,18 +355,20 @@ final class ZhHomeExtras {
     /** Loads a poster about w px wide into the image (RGB_565: half the memory). */
     static void poster(final Context c, final String uri, final int w, final ImageView iv) {
         if (uri == null || uri.isEmpty()) return;
-        Bitmap b = cache(c).get(uri);
+        final String key = w + "|" + uri;                 // the card and the big hero picture are kept apart
+        Bitmap b = cache(c).get(key);
         if (b != null) {
+            iv.setTag(key);
             iv.setImageBitmap(b);
             return;
         }
-        iv.setTag(uri);
+        iv.setTag(key);
         final Context app = c.getApplicationContext();
         EXEC.execute(() -> {
             final Bitmap bm = decode(app, uri, w);
-            if (bm != null) cache(app).put(uri, bm);
+            if (bm != null) cache(app).put(key, bm);
             MAIN.post(() -> {
-                if (bm != null && uri.equals(iv.getTag())) iv.setImageBitmap(bm);
+                if (bm != null && key.equals(iv.getTag())) iv.setImageBitmap(bm);
             });
         });
     }
@@ -689,9 +691,9 @@ final class ZhHomeExtras {
                 b.setGravity(Gravity.CENTER);
                 b.setFocusable(true);
                 b.setClickable(true);
-                b.setBackground(Ui.card(a, 0xFF2C3039, 0, 22));
+                b.setBackground(Ui.card(a, 0x1AFFFFFF, 0, 30));
                 b.setOnFocusChangeListener((v, has) -> {
-                    v.setBackground(Ui.card(a, has ? 0xFFFFFFFF : 0xFF2C3039, 0, 22));
+                    v.setBackground(Ui.card(a, has ? 0xFFFFFFFF : 0x1AFFFFFF, 0, 30));
                     ((TextView) v).setTextColor(has ? 0xFF111111 : Color.WHITE);
                 });
                 b.setOnClickListener(v -> {
@@ -702,8 +704,8 @@ final class ZhHomeExtras {
                     } else if (sb.length() < 4) sb.append(k);
                     show.run();
                 });
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(a, 64), dp(a, 48));
-                lp.setMargins(dp(a, 5), dp(a, 5), dp(a, 5), dp(a, 5));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(a, 60), dp(a, 60));
+                lp.setMargins(dp(a, 10), dp(a, 6), dp(a, 10), dp(a, 6));
                 row.addView(b, lp);
                 if (first == null && "5".equals(k)) first = b;
             }
