@@ -108,7 +108,7 @@ public class ZhLauncherActivity extends Activity {
             View box = idleClock != null ? (View) idleClock.getParent() : clockBox;
             if (!faded || box == null) return;
             box.setTranslationX((float) ((Math.random() - 0.5) * dp(24)));
-            box.setTranslationY((float) ((Math.random() - 0.5) * dp(16)));
+            box.setTranslationY((box == clockBox ? clockTy : 0f) + (float) ((Math.random() - 0.5) * dp(16)));   // around its fitted place
             main.postDelayed(this, 60000);
         }
     };
@@ -140,6 +140,7 @@ public class ZhLauncherActivity extends Activity {
         root.addView(scroll);
         wallView = new FrameLayout(this);
         root.addView(wallView, new FrameLayout.LayoutParams(-1, -1));
+        wallView.addOnLayoutChangeListener((v, l0, t0, r0, b0, ol, ot, or, ob) -> v.post(this::fitLayout));
         setContentView(root);
         fromSetup(getIntent());
         render();
@@ -346,7 +347,13 @@ public class ZhLauncherActivity extends Activity {
         heroImg = null;
         heroUp = false;
         heroUnderClock = false;
+        clockS = 1f;
+        clockTy = 0f;
+        heroBar = null;
+        heroOk = null;
         kwAnchor = null;
+        dockView = null;
+        hiView = null;
         fgView = null;
         heroViews.clear();
         kidsHi = null;
@@ -520,6 +527,22 @@ public class ZhLauncherActivity extends Activity {
         for (AppEntry a : apps) if (!byPkg.containsKey(a.pkg)) byPkg.put(a.pkg, a);
         int n = 0;
         float ts = ZhHomeExtras.pct(ZhHomeExtras.L_TILES), ks = ZhHomeExtras.pct(ZhHomeExtras.L_CARDS);
+        int favCount = 0;
+        for (String pk : favs(byPkg)) if (byPkg.get(pk) != null && favCount < 7) favCount++;
+        // never wider than the screen: the bar shrinks to fit (the chosen size is kept for bigger screens)
+        float wdp = getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density;
+        float hdp = getResources().getDisplayMetrics().heightPixels / getResources().getDisplayMetrics().density;
+        float barNeed = favCount * (117 * ts + 12) + 66 * ts + 24;
+        if (barNeed > wdp - 64) ts *= (wdp - 64) / barNeed;
+        // the bottom block never taller than ~62% of the screen: cards first, then the icons
+        float dockNeed = (95 * ks + 26) + (66 * ts + 24) + 46 + 26 + ZhHomeExtras.off(ZhHomeExtras.L_DOCK_Y);
+        if (dockNeed > hdp * 0.62f) {
+            float over = dockNeed - hdp * 0.62f;
+            float kCut = Math.min(over, 95 * ks * 0.5f);
+            ks -= kCut / 95f;
+            over -= kCut;
+            if (over > 0) ts = Math.max(0.5f, ts - over / 66f);
+        }
         int tw = Math.round(117 * ts), th = Math.round(66 * ts);
         for (String pk : favs(byPkg)) {
             AppEntry a = byPkg.get(pk);
@@ -544,6 +567,11 @@ public class ZhLauncherActivity extends Activity {
         // ---- small pills: continue · inputs · all apps · settings
         LinearLayout chips = new LinearLayout(this);
         chips.setGravity(Gravity.CENTER);
+        android.widget.HorizontalScrollView chipScroll = new android.widget.HorizontalScrollView(this);   // never cut off at the edges
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setClipToPadding(false);
+        chipScroll.setPadding(dp(8), dp(4), dp(8), dp(4));
+        chipScroll.addView(chips);
         LinearLayout.LayoutParams chl = new LinearLayout.LayoutParams(-2, -2);
         chl.topMargin = dp(12);
         Store.Watch w0 = null;
@@ -596,11 +624,12 @@ public class ZhLauncherActivity extends Activity {
         TextView set = chip(T.t("Settings"), "settings", v -> settingsMenu());
         set.setTag("chip:set");
         chips.addView(set);
-        dock.addView(chips, chl);
+        dock.addView(chipScroll, chl);
         FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         dl.bottomMargin = dp(26 + ZhHomeExtras.off(ZhHomeExtras.L_DOCK_Y));
         wallView.addView(dock, dl);
         kwAnchor = kw;
+        dockView = dock;
 
         updateClock();
         final Object want = hadTag;
@@ -799,6 +828,12 @@ public class ZhLauncherActivity extends Activity {
         for (AppEntry a : apps) if (!byPkg.containsKey(a.pkg)) byPkg.put(a.pkg, a);
         final List<View> logos = new ArrayList<>();
         int n = 0;
+        int logoCount = 0;
+        for (String pk : favs(byPkg)) if (byPkg.get(pk) != null && logoCount < 8) logoCount++;
+        float lsc = ZhHomeExtras.pct(ZhHomeExtras.L_TILES);
+        float wdpc = getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density;
+        float logoNeed = logoCount * (58 * lsc * 1.32f + 34) + 40;   // the focused one grows 1.32×
+        if (logoNeed > wdpc - 48) lsc *= (wdpc - 48) / logoNeed;
         for (String pk : favs(byPkg)) {
             final AppEntry a = byPkg.get(pk);
             if (a == null) continue;
@@ -846,7 +881,7 @@ public class ZhLauncherActivity extends Activity {
                 ((GradientDrawable) glowView.getBackground()).setColors(new int[]{(col0 & 0x00FFFFFF) | 0x73000000, 0x00000000});
             });
             iv.setAlpha(0.72f);
-            int ls = Math.round(58 * ZhHomeExtras.pct(ZhHomeExtras.L_TILES));
+            int ls = Math.round(58 * lsc);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(ls), dp(ls));
             lp.setMargins(n == 1 ? 0 : dp(34), 0, 0, 0);
             dock.addView(iv, lp);
@@ -904,6 +939,7 @@ public class ZhLauncherActivity extends Activity {
         FrameLayout.LayoutParams bll = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         bll.bottomMargin = dp(22 + ZhHomeExtras.off(ZhHomeExtras.L_DOCK_Y));
         wallView.addView(bottom, bll);
+        dockView = bottom;
 
         updateClock();
         final Object want = hadTag;
@@ -1891,10 +1927,12 @@ public class ZhLauncherActivity extends Activity {
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(dp(300), dp(4));
         bl.topMargin = dp(12);
         heroBox.addView(bar, bl);
+        heroBar = bar;
         TextView ok = Ui.text(this, 13, 0xB3FFFFFF, false);
         ok.setText("▶  " + T.t("OK to resume"));
         ok.setPadding(0, dp(12), 0, 0);
         heroBox.addView(ok);
+        heroOk = ok;
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(600), -2, Gravity.TOP | Gravity.START);
         lp.setMargins(dp(56), top, 0, 0);
         if (heroUnderClock) {                              // under the big clock, lined up with it
@@ -1914,6 +1952,8 @@ public class ZhLauncherActivity extends Activity {
         main.removeCallbacks(heroOff);
         if (heroBox == null) return;
         heroCard = k;
+        heroCompact(false);
+        if (heroUnderClock && heroOk != null) heroOk.setVisibility(View.GONE);   // under the clock: keep it short
         String app = k.w != null ? "ZH PLAY" : String.valueOf(AppsHub.label(this, k.pkg)).toUpperCase(Locale.getDefault());
         boolean kid = ZhHomeExtras.kids();
         heroApp.setText(kid ? T.t("Hi! What shall we watch?") : app);
@@ -1933,7 +1973,7 @@ public class ZhLauncherActivity extends Activity {
         heroTitle.setMaxLines(heroUnderClock ? 1 : 2);
         heroBox.setTranslationY(0);
         heroBox.animate().alpha(1f).setDuration(d).start();
-        heroBox.post(this::fitHero);
+        heroBox.post(this::fitLayout);
         if (!heroUnderClock) {                             // the big clock steps aside; the time shows small by Wi-Fi
             heroUp = true;
             updateClock();
@@ -1956,17 +1996,151 @@ public class ZhLauncherActivity extends Activity {
 
     /** Never on top of the cards: the words sit just above the Keep watching row; long titles go to one line. */
     private boolean heroUnderClock;
+    private View dockView, hiView;
+    private boolean fitting;
+
+    /** Lowest edge of what sits at the top (music card, a clock that is showing), in wallView pixels. */
+    private float topBusy() {
+        float b = 0;
+        if (npCard != null && npCard.getVisibility() == View.VISIBLE)
+            b = Math.max(b, npCard.getY() + npCard.getHeight() + dp(10));
+        if (clockBox != null && clockBox.getAlpha() > 0.5f && (cinema() || ZhHomeExtras.kids()))
+            b = Math.max(b, clockBox.getY() + clockBox.getHeight() * clockBox.getScaleY() + dp(10));
+        return b;
+    }
+
+    private static boolean hit(android.graphics.RectF a, android.graphics.RectF b) {
+        return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    }
+
+    private View heroBar, heroOk;
+    private float clockS = 1f, clockTy = 0f;              // how the clock is drawn after the fit (targets)
+
+    /** Title only (no episode line / bar / hint) when there is little room. */
+    private void heroCompact(boolean on) {
+        int v = on ? View.GONE : View.VISIBLE;
+        if (heroSub != null && heroSub.getVisibility() != v) heroSub.setVisibility(v);
+        if (heroBar != null && heroBar.getVisibility() != v && (on || heroCard == null || heroCard.dur > 0)) heroBar.setVisibility(v);
+        if (heroOk != null && heroOk.getVisibility() != v) heroOk.setVisibility(v);
+    }
+
+    /** The clock's date + time at its normal size and place (not the empty width of its row). */
+    private android.graphics.RectF clockRect1() {
+        LinearLayout ck = (LinearLayout) clockBox;
+        float l = Float.MAX_VALUE, r = 0, b = 0;
+        for (int i = 0; i < ck.getChildCount(); i++) {
+            View c = ck.getChildAt(i);
+            if (c.getVisibility() != View.VISIBLE) continue;
+            l = Math.min(l, c.getLeft());
+            r = Math.max(r, c.getRight());
+            b = Math.max(b, c.getBottom());
+        }
+        if (l == Float.MAX_VALUE) l = 0;
+        return new android.graphics.RectF(ck.getLeft() + l, ck.getTop(), ck.getLeft() + r, ck.getTop() + b);
+    }
+
+    /** Where the clock is drawn after the fit. */
+    private android.graphics.RectF clockRect() {
+        android.graphics.RectF c = clockRect1();
+        if (clockBox != null && !cinema() && !ZhHomeExtras.kids()) {
+            float cx = c.centerX(), w = c.width() * clockS, top = c.top + clockTy;
+            return new android.graphics.RectF(cx - w / 2f, top, cx + w / 2f, top + c.height() * clockS);
+        }
+        return c;
+    }
+
+    /**
+     * After every layout: nothing may overlap, whatever sizes and places were chosen on the phone.
+     * Only what is drawn is adjusted (scale / shift); the saved choices stay exactly as set, so a bigger TV
+     * or a smaller title brings them back.
+     */
+    private void fitLayout() {
+        if (fitting || fullView || wallView.getVisibility() != View.VISIBLE || wallView.getHeight() == 0) return;
+        fitting = true;
+        try {
+            if (ZhHomeExtras.kids()) fitKids();
+            else if (cinema()) fitCinema();
+            else fitWall();
+            if (heroCard != null) fitHero();
+        } catch (Throwable ignored) {
+        } finally {
+            fitting = false;
+        }
+    }
+
+    private void fitWall() {
+        if (clockBox == null || dockView == null) return;
+        LinearLayout ck = (LinearLayout) clockBox;
+        if (npCard != null) npCard.setTranslationX(0);
+        android.graphics.RectF c = clockRect1();
+        ck.setPivotX(c.centerX() - ck.getLeft());
+        ck.setPivotY(0);
+        float dockTop = dockView.getY() - dp(14);
+        if (heroUnderClock && heroCard != null && heroBox != null) dockTop -= heroBox.getHeight() + dp(6);   // room for the show's title
+        float h = c.height(), top = c.top;
+        // 1 · the music card: move it to the free side, else the clock goes under it
+        if (npCard != null && npCard.getVisibility() == View.VISIBLE) {
+            android.graphics.RectF np = new android.graphics.RectF(npCard.getX(), npCard.getY(), npCard.getX() + npCard.getWidth(), npCard.getY() + npCard.getHeight());
+            if (hit(np, c)) {
+                float W = wallView.getWidth();
+                boolean onLeft = np.centerX() < W / 2f;
+                float targetX = onLeft ? W - npCard.getWidth() - dp(32) : dp(32);
+                android.graphics.RectF moved = new android.graphics.RectF(targetX, np.top, targetX + npCard.getWidth(), np.bottom);
+                if (!hit(moved, c)) npCard.setTranslationX(targetX - npCard.getLeft());
+                else top = Math.max(top, np.bottom + dp(8));
+            }
+        }
+        // 2 · Wi-Fi / time at the top right
+        if (net != null) {
+            android.graphics.RectF nr = new android.graphics.RectF(net.getX() - dp(8), net.getY(), net.getX() + net.getWidth(), net.getY() + net.getHeight());
+            android.graphics.RectF cc = new android.graphics.RectF(c.left, top, c.right, top + h);
+            if (hit(nr, cc)) top = Math.max(top, nr.bottom + dp(6));
+        }
+        // 3 · the bottom block: the clock gets smaller (down to half), then moves up
+        float s = Math.min(1f, (dockTop - top) / Math.max(1f, h));
+        if (s < 0.5f) {
+            s = 0.5f;
+            top = Math.max(dp(8), dockTop - h * s);
+        }
+        float ty = top - c.top;
+        if (Math.abs(s - clockS) > 0.005f || Math.abs(ty - clockTy) > 0.5f) {
+            clockS = s;
+            clockTy = ty;
+            ck.animate().scaleX(s).scaleY(s).translationY(ty).setDuration(lite ? 0 : 200).start();
+        }
+    }
+
+    private void fitCinema() {
+        if (dockView == null) return;
+        dockView.setTranslationY(0);
+        float busy = topBusy();
+        if (dockView.getY() < busy) dockView.setTranslationY(busy - dockView.getY());   // bottom block never over the clock / music
+    }
+
+    private void fitKids() {
+        if (dockView == null) return;
+        dockView.setTranslationY(0);
+        float busy = topBusy();
+        if (hiView != null && hiView.getVisibility() == View.VISIBLE && hiView.getAlpha() > 0.1f) {
+            float hiBottom = hiView.getY() + hiView.getHeight() + dp(10);
+            if (dockView.getY() < hiBottom) hiView.setVisibility(View.INVISIBLE);       // no room: the greeting steps out
+        }
+        if (dockView.getY() < busy) dockView.setTranslationY(busy - dockView.getY());
+    }
 
     private void fitHero() {
         if (heroBox == null || kwAnchor == null || !kwAnchor.isAttachedToWindow()) return;
         if (heroUnderClock && clockBox != null) {          // just under the clock (it moves with the layout settings)
-            float want = clockBox.getY() + clockBox.getHeight() + dp(6);
+            float want = clockRect().bottom + dp(6);               // the clock may be drawn smaller (fit)
             heroBox.setTranslationY(want - heroBox.getTop());
             int[] a2 = new int[2], w2 = new int[2];
             kwAnchor.getLocationInWindow(a2);
             wallView.getLocationInWindow(w2);
             float limit2 = a2[1] - w2[1] - dp(12);
-            if (want + heroBox.getHeight() > limit2) heroBox.setTranslationY(Math.max(dp(56), limit2 - heroBox.getHeight()) - heroBox.getTop());
+            if (want + heroBox.getHeight() > limit2) {
+                if (heroSub != null && heroSub.getVisibility() == View.VISIBLE) heroCompact(true);   // title only (re-fits on layout)
+                else heroBox.setAlpha(0f);                 // still no room: the cards show the title anyway
+            }
             return;
         }
         int[] a = new int[2], w = new int[2];
@@ -1983,12 +2157,19 @@ public class ZhLauncherActivity extends Activity {
             heroBox.post(this::fitHero);
             return;
         }
-        float minTop = dp(56);                             // under the top bar (time · Wi-Fi)
+        if (heroSub != null && heroSub.getVisibility() == View.VISIBLE
+                && limit - heroBox.getHeight() < Math.max(dp(56), topBusy())) {
+            heroCompact(true);                             // then: the title alone
+            heroBox.post(this::fitHero);
+            return;
+        }
+        float minTop = Math.max(dp(56), topBusy());          // under the top bar, the music card, a visible clock
         heroBox.setTranslationY(Math.max(minTop - top, limit - heroBox.getHeight() - top));
     }
 
     private void hideHero() {
         heroCard = null;
+        main.post(this::fitLayout);                        // the clock gets its room back
         if (heroUp) {
             heroUp = false;
             updateClock();
@@ -2319,7 +2500,7 @@ public class ZhLauncherActivity extends Activity {
         }
         if (clockBox != null) {
             clockBox.setTranslationX(0);
-            clockBox.setTranslationY(0);
+            clockBox.setTranslationY(clockTy);              // back to its fitted place
         }
         View f = getCurrentFocus();                       // back on a show: its hero again
         if (f != null && f.getOnFocusChangeListener() != null && f.getTag() != null && String.valueOf(f.getTag()).startsWith("kw:"))
@@ -2443,6 +2624,7 @@ public class ZhLauncherActivity extends Activity {
         FrameLayout.LayoutParams hil = new FrameLayout.LayoutParams(dp(640), -2, Gravity.TOP | Gravity.START);
         hil.setMargins(dp(56), dp(120), 0, 0);
         wallView.addView(hi, hil);
+        hiView = hi;
         kidsHi = hi;
         addHeroText(dp(96));
 
@@ -2485,6 +2667,7 @@ public class ZhLauncherActivity extends Activity {
         FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.START);
         cl.setMargins(dp(46), 0, 0, dp(30));
         wallView.addView(col, cl);
+        dockView = col;
 
         final Object want = hadTag;
         main.post(() -> {
