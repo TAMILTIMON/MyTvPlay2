@@ -2604,6 +2604,13 @@ public class ZhLauncherActivity extends Activity {
             grownUps();
             return true;
         }
+        // Gear / Settings button. With Google TV's home switched off nothing else catches it (KTC boards send
+        // KEY_CALENDAR, others SETTINGS or NOTIFICATION), so ZH Home opens the TV's Settings itself.
+        if (!ZhHomeExtras.kids() && (k == KeyEvent.KEYCODE_SETTINGS || k == KeyEvent.KEYCODE_CALENDAR
+                || k == KeyEvent.KEYCODE_NOTIFICATION)) {
+            if (down && e.getRepeatCount() == 0) settings(Settings.ACTION_SETTINGS);
+            return true;
+        }
         int dir = dirOf(k);
         if (down && dir != 0) {
             if (probe != null) probe.kick();

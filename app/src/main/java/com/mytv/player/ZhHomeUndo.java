@@ -133,6 +133,11 @@ final class ZhHomeUndo {
                     : PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
         } catch (Throwable ignored) {
         }
+        if (off) try {                                    // gear-button helper goes with it (Google TV handles it again)
+            c.getPackageManager().setComponentEnabledSetting(new ComponentName(c, ZhSettingsKeyActivity.class),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+        } catch (Throwable ignored) {
+        }
     }
 
     /** ZH Play → Settings → ZH Home. */
