@@ -481,8 +481,8 @@ public class ZhLauncherActivity extends Activity {
         clock.setTypeface(Wall.typeface());
         if (!"thin".equals(Store.getStr(Wall.K_STYLE, "bold"))) clock.setLetterSpacing(-0.03f);
         clock.setShadowLayer(dp(14), 0, dp(2), 0x59000000);
-        ck.addView(date);
-        ck.addView(clock);
+        ck.addView(date, new LinearLayout.LayoutParams(-2, -2));    // wrap: so centre / left / right really moves them
+        ck.addView(clock, new LinearLayout.LayoutParams(-2, -2));
         ck.setGravity("left".equals(cx) ? Gravity.START : "right".equals(cx) ? Gravity.END : Gravity.CENTER_HORIZONTAL);
         ck.setPadding(dp(56), 0, dp(56), 0);
         FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
@@ -1901,8 +1901,8 @@ public class ZhLauncherActivity extends Activity {
             String cx = Store.getStr(ZhHomeExtras.L_CLOCK_X, "center");
             int g = "left".equals(cx) ? Gravity.START : "right".equals(cx) ? Gravity.END : Gravity.CENTER_HORIZONTAL;
             heroBox.setGravity(g);
-            heroTitle.setGravity(g);
-            heroSub.setGravity(g);
+            for (int i = 0; i < heroBox.getChildCount(); i++)
+                if (heroBox.getChildAt(i) instanceof TextView) ((TextView) heroBox.getChildAt(i)).setGravity(g);
             lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
             lp.setMargins(dp(56), top, dp(56), 0);
         }
@@ -2283,8 +2283,8 @@ public class ZhLauncherActivity extends Activity {
         idleClock.setTypeface(Wall.typeface());
         if (!"thin".equals(Store.getStr(Wall.K_STYLE, "bold"))) idleClock.setLetterSpacing(-0.03f);
         idleClock.setShadowLayer(dp(14), 0, dp(2), 0x59000000);
-        ck.addView(idleDate);
-        ck.addView(idleClock);
+        ck.addView(idleDate, new LinearLayout.LayoutParams(-2, -2));
+        ck.addView(idleClock, new LinearLayout.LayoutParams(-2, -2));
         FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
         cl.topMargin = dp(44);
         idleLayer.addView(ck, cl);

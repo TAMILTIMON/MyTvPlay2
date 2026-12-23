@@ -148,8 +148,8 @@ public class TvWallpaperActivity extends Activity {
         pClock.setText(new java.text.SimpleDateFormat("H:mm", java.util.Locale.getDefault()).format(new java.util.Date()));
         pClock.setShadowLayer(dp(6), 0, dp(1), 0x59000000);
         pDate.setShadowLayer(dp(4), 0, dp(1), 0x59000000);
-        ck.addView(pDate);
-        ck.addView(pClock);
+        ck.addView(pDate, new LinearLayout.LayoutParams(-2, -2));   // wrap: centre / left / right really moves them
+        ck.addView(pClock, new LinearLayout.LayoutParams(-2, -2));
         FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
         cl.topMargin = dp(12);
         preview.addView(ck, cl);
