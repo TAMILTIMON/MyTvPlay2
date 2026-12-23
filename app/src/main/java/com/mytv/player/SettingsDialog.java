@@ -87,6 +87,7 @@ public final class SettingsDialog {
                 "§" + T.t("Calls & other apps"),
                 "📞  " + T.t("Pause for calls & other apps' sound") + ": " + T.t(ZhAudioFocus.enabled() ? "On" : "Off"),
                 "▶  " + T.t("Continue after the call") + ": " + T.t(ZhAudioFocus.resumeAfter() ? "On" : "Off"),
+                "🏠  " + T.t("ZH Home (TV home screen)") + ": " + T.t(!Ui.isTv(a) ? "TV only" : ZhHomeUndo.off() ? "Off — turn on" : "On — undo / original home"),
                 T.t("ℹ  Phone remote address: http://") + Net.ip() + ":" + RemoteService.PORT};
         new UiDialog(a).setTitle(T.t("⚙  Settings")).setItems(items, new DialogInterface.OnClickListener() {
             @Override
@@ -300,6 +301,9 @@ public final class SettingsDialog {
                     case 30:                                                // … and continue after the call
                         Store.putBool("af_resume", !ZhAudioFocus.resumeAfter());
                         show(a);
+                        break;
+                    case 31:                                                // 🏠 ZH Home on / back to the TV's own home
+                        ZhHomeUndo.settingsItem(a);
                         break;
                     default:
                         break;

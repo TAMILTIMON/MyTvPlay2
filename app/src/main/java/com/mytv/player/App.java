@@ -177,7 +177,7 @@ public class App extends Application {
     private void zhHomeSwitch() {
         try {
             android.content.ComponentName cn = new android.content.ComponentName(this, ZhLauncherActivity.class);
-            int want = Ui.isTv(this) ? android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            int want = Ui.isTv(this) && !ZhHomeUndo.off() ? android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                     : android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
             if (getPackageManager().getComponentEnabledSetting(cn) != want)
                 getPackageManager().setComponentEnabledSetting(cn, want, android.content.pm.PackageManager.DONT_KILL_APP);

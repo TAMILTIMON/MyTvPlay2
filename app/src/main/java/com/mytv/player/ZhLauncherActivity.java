@@ -295,6 +295,18 @@ public class ZhLauncherActivity extends Activity {
             i.removeExtra("apps");
             changed = true;
         }
+        if (i.getBooleanExtra("zh_off", false)) {         // zh-home-undo.bat: ZH Home off, the TV's own home again
+            i.removeExtra("zh_off");
+            ZhHomeUndo.setOff(this, true);
+            main.post(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (Throwable ignored) {
+                }
+                finish();
+            });
+            return false;
+        }
         if (i.hasExtra("helper")) {
             Store.putBool(K_REDIRECT, i.getBooleanExtra("helper", false));
             i.removeExtra("helper");
@@ -2800,7 +2812,8 @@ public class ZhLauncherActivity extends Activity {
                     T.t("1. Make ZH Home the default home app (if this TV allows it)"),
                     (on() ? "✓ " : "") + T.t("2. Home button helper (works on every TV)") + (on() && !acc ? "  — " + T.t("turn on ZH Play in Accessibility") : ""),
                     T.t("3. Remove the TV's own home screen (computer + ADB, for experts)"),
-                    T.t("Open the TV's own home screen")};
+                    T.t("Open the TV's own home screen"),
+                    "↩ " + T.t("Back to the TV's original home screen (undo everything)")};
             new UiDialog(a).setTitle(T.t("ZH Home setup") + "\n" + status).setItems(items, (d, w0) -> {
                 if (w0 == 0) {                                    // Wallpaper → Cinema → Full → …
                     Store.putStr(K_LAYOUT, cinema() ? "full" : wallLayout() ? "cinema" : "wall");
@@ -2810,6 +2823,10 @@ public class ZhLauncherActivity extends Activity {
                 if (w0 == 1) {
                     if (Wall.file(a, false).exists()) Wall.clear(a);
                     else UiKit.makeToast(a, T.t("On your phone: ZH Play → Remote → TV wallpaper → choose a photo → Set on TV"), Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (w0 == items.length - 1) {                     // undo: the TV's own home again
+                    ZhHomeUndo.dialog(a);
                     return;
                 }
                 if (w0 == 2) {
