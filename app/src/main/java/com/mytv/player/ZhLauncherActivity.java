@@ -343,6 +343,8 @@ public class ZhLauncherActivity extends Activity {
         keepViews.clear();
         heroBox = null;
         heroImg = null;
+        heroUp = false;
+        kwAnchor = null;
         fgView = null;
         heroViews.clear();
         kidsHi = null;
@@ -445,18 +447,22 @@ public class ZhLauncherActivity extends Activity {
         ck.setOrientation(LinearLayout.VERTICAL);
         ck.setGravity(Gravity.CENTER_HORIZONTAL);
         int col = Wall.color();
-        date = Ui.text(this, 20, col, false);
+        float cs = ZhHomeExtras.pct(ZhHomeExtras.L_CLOCK);   // set from the phone: size, place, height
+        String cx = Store.getStr(ZhHomeExtras.L_CLOCK_X, "center");
+        date = Ui.text(this, Math.round(20 * cs), col, false);
         date.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         date.setShadowLayer(dp(9), 0, dp(1), 0x59000000);
-        clock = Ui.text(this, 128, col, false);
+        clock = Ui.text(this, Math.round(128 * cs), col, false);
         clock.setIncludeFontPadding(false);
         clock.setTypeface(Wall.typeface());
         if (!"thin".equals(Store.getStr(Wall.K_STYLE, "bold"))) clock.setLetterSpacing(-0.03f);
         clock.setShadowLayer(dp(14), 0, dp(2), 0x59000000);
         ck.addView(date);
         ck.addView(clock);
+        ck.setGravity("left".equals(cx) ? Gravity.START : "right".equals(cx) ? Gravity.END : Gravity.CENTER_HORIZONTAL);
+        ck.setPadding(dp(56), 0, dp(56), 0);
         FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
-        cl.topMargin = dp(36);
+        cl.topMargin = dp(36 + ZhHomeExtras.off(ZhHomeExtras.L_CLOCK_Y) + ("right".equals(cx) ? 30 : 0));   // under Wi-Fi when on the right
         keep(ck);
         clockBox = ck;
         wallView.addView(ck, cl);
@@ -472,7 +478,8 @@ public class ZhLauncherActivity extends Activity {
         }
 
         // ---- Now playing, top left · the focused show's words
-        nowCard(Gravity.TOP | Gravity.START, dp(32), dp(22));
+        if ("left".equals(cx)) nowCard(Gravity.TOP | Gravity.END, dp(40), dp(64));   // clock on the left: music card goes right
+        else nowCard(Gravity.TOP | Gravity.START, dp(32), dp(22));
         addHeroText(dp(110));
 
         // ---- frosted bar: favourites
@@ -488,19 +495,21 @@ public class ZhLauncherActivity extends Activity {
         Map<String, AppEntry> byPkg = new LinkedHashMap<>();
         for (AppEntry a : apps) if (!byPkg.containsKey(a.pkg)) byPkg.put(a.pkg, a);
         int n = 0;
+        float ts = ZhHomeExtras.pct(ZhHomeExtras.L_TILES), ks = ZhHomeExtras.pct(ZhHomeExtras.L_CARDS);
+        int tw = Math.round(117 * ts), th = Math.round(66 * ts);
         for (String pk : favs(byPkg)) {
             AppEntry a = byPkg.get(pk);
             if (a == null) continue;
             if (n >= 7) break;
             n++;
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(117), dp(66));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(tw), dp(th));
             lp.setMargins(n == 1 ? 0 : dp(12), 0, 0, 0);
             bar.addView(appTile(a, true), lp);
         }
-        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(n == 0 ? 117 : 66), dp(66));
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(n == 0 ? tw : th), dp(th));
         al.setMargins(n == 0 ? 0 : dp(12), 0, 0, 0);
         bar.addView(addTile(), al);
-        View kw = kwRow(dp(168), dp(95), 6, null);
+        View kw = kwRow(dp(Math.round(168 * ks)), dp(Math.round(95 * ks)), 6, null);
         if (kw != null) {
             LinearLayout.LayoutParams kl = new LinearLayout.LayoutParams(-2, -2);
             kl.bottomMargin = dp(14);
@@ -565,8 +574,9 @@ public class ZhLauncherActivity extends Activity {
         chips.addView(set);
         dock.addView(chips, chl);
         FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        dl.bottomMargin = dp(26);
+        dl.bottomMargin = dp(26 + ZhHomeExtras.off(ZhHomeExtras.L_DOCK_Y));
         wallView.addView(dock, dl);
+        kwAnchor = kw;
 
         updateClock();
         final Object want = hadTag;
@@ -660,7 +670,9 @@ public class ZhLauncherActivity extends Activity {
         // ---- top-left: time + weather
         LinearLayout tl = new LinearLayout(this);
         tl.setGravity(Gravity.CENTER_VERTICAL);
-        clock = Ui.text(this, 46, Color.WHITE, false);
+        float ccs = ZhHomeExtras.pct(ZhHomeExtras.L_CLOCK);
+        int cyo = ZhHomeExtras.off(ZhHomeExtras.L_CLOCK_Y);
+        clock = Ui.text(this, Math.round(46 * ccs), Color.WHITE, false);
         clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         clock.setIncludeFontPadding(false);
         clock.setShadowLayer(dp(8), 0, dp(1), 0x66000000);
@@ -675,12 +687,13 @@ public class ZhLauncherActivity extends Activity {
         net = Ui.text(this, 1, 0, false);
         net.setVisibility(View.GONE);
         FrameLayout.LayoutParams tll = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-        tll.setMargins(dp(44), dp(30), 0, 0);
+        tll.setMargins(dp(44), dp(30 + cyo), 0, 0);
         keep(tl);
         clockBox = tl;
         wallView.addView(tl, tll);
-        nowCard(Gravity.TOP | Gravity.START, dp(44), dp(96));     // Now playing under the time
-        addHeroText(dp(156));
+        int npTop = 30 + cyo + Math.round(46 * ccs * 1.4f) + 8;
+        nowCard(Gravity.TOP | Gravity.START, dp(44), dp(npTop));     // Now playing under the time
+        addHeroText(dp(npTop + 62));
         showWeather();
         ZhWeather.refresh(this::showWeather);
 
@@ -734,7 +747,9 @@ public class ZhLauncherActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
         col.setClipChildren(false);
-        View kw = kwRow(dp(150), dp(84), 6, null);           // Keep watching, above the line of text
+        float cks = ZhHomeExtras.pct(ZhHomeExtras.L_CARDS);
+        View kw = kwRow(dp(Math.round(150 * cks)), dp(Math.round(84 * cks)), 6, null);   // Keep watching, above the line of text
+        kwAnchor = kw;
         if (kw != null) {
             LinearLayout.LayoutParams kl = new LinearLayout.LayoutParams(-2, -2);
             kl.bottomMargin = dp(10);
@@ -807,7 +822,8 @@ public class ZhLauncherActivity extends Activity {
                 ((GradientDrawable) glowView.getBackground()).setColors(new int[]{(col0 & 0x00FFFFFF) | 0x73000000, 0x00000000});
             });
             iv.setAlpha(0.72f);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(58), dp(58));
+            int ls = Math.round(58 * ZhHomeExtras.pct(ZhHomeExtras.L_TILES));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(ls), dp(ls));
             lp.setMargins(n == 1 ? 0 : dp(34), 0, 0, 0);
             dock.addView(iv, lp);
             logos.add(iv);
@@ -862,7 +878,7 @@ public class ZhLauncherActivity extends Activity {
         col.addView(links);
         bottom.addView(col, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         FrameLayout.LayoutParams bll = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        bll.bottomMargin = dp(22);
+        bll.bottomMargin = dp(22 + ZhHomeExtras.off(ZhHomeExtras.L_DOCK_Y));
         wallView.addView(bottom, bll);
 
         updateClock();
@@ -1404,7 +1420,8 @@ public class ZhLauncherActivity extends Activity {
             idleDate.setText(new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(nw));
         }
         String[] n = netState();
-        net.setText(n[1]);
+        net.setText(heroUp ? new SimpleDateFormat(android.text.format.DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm",
+                Locale.getDefault()).format(new Date()) + "   ·   " + n[1] : n[1]);
         net.setCompoundDrawablesWithIntrinsicBounds(new UiKit.Icon(this, n[0], 18, 0xB3FFFFFF), null, null, null);
     }
 
@@ -1799,7 +1816,7 @@ public class ZhLauncherActivity extends Activity {
         heroShade = null;
         heroCard = null;
         heroViews.clear();
-        if (lite || !ZhHomeExtras.kwOn()) return;
+        if (lite || !ZhHomeExtras.kwOn() || "off".equals(Store.getStr(ZhHomeExtras.L_HERO, "big"))) return;
         heroImg = new ImageView(this);
         heroImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
         heroImg.setAlpha(0f);
@@ -1814,13 +1831,15 @@ public class ZhLauncherActivity extends Activity {
 
     /** The words: app, big title, episode / time left, progress. Left side, under the top bar. */
     private void addHeroText(int top) {
+        if ("off".equals(Store.getStr(ZhHomeExtras.L_HERO, "big"))) return;
+        boolean small = "small".equals(Store.getStr(ZhHomeExtras.L_HERO, "big"));
         heroBox = new LinearLayout(this);
         heroBox.setOrientation(LinearLayout.VERTICAL);
         heroBox.setAlpha(0f);
         heroApp = Ui.text(this, 13, Color.WHITE, true);
         heroApp.setLetterSpacing(0.15f);
         heroBox.addView(heroApp);
-        heroTitle = Ui.text(this, 48, Color.WHITE, true);
+        heroTitle = Ui.text(this, small ? 30 : 40, Color.WHITE, true);
         heroTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         heroTitle.setLetterSpacing(-0.02f);
         heroTitle.setMaxLines(2);
@@ -1868,7 +1887,12 @@ public class ZhLauncherActivity extends Activity {
             ((View) heroFill.getParent()).setVisibility(View.VISIBLE);
         } else ((View) heroFill.getParent()).setVisibility(View.GONE);
         long d = lite ? 0 : 260;
+        heroTitle.setMaxLines(2);
+        heroBox.setTranslationY(0);
         heroBox.animate().alpha(1f).setDuration(d).start();
+        heroBox.post(this::fitHero);
+        heroUp = true;
+        updateClock();
         if (clockBox != null && !cinema() && !ZhHomeExtras.kids()) clockBox.animate().alpha(0f).setDuration(d).start();
         if (heroImg != null && fgView != null) fgView.animate().alpha(0f).setDuration(d).start();   // the show's picture is in front now
         if (heroImg != null) {
@@ -1882,9 +1906,36 @@ public class ZhLauncherActivity extends Activity {
     }
 
     private final Runnable heroOff = this::hideHero;
+    private View kwAnchor;                                // the Keep watching row: the title stays above it
+    private boolean heroUp;
+
+    /** Never on top of the cards: the words sit just above the Keep watching row; long titles go to one line. */
+    private void fitHero() {
+        if (heroBox == null || kwAnchor == null || !kwAnchor.isAttachedToWindow()) return;
+        int[] a = new int[2], w = new int[2];
+        kwAnchor.getLocationInWindow(a);
+        wallView.getLocationInWindow(w);
+        float limit = a[1] - w[1] - dp(18);                // the words must end above this line
+        float top = heroBox.getTop();
+        if (top + heroBox.getHeight() <= limit) {
+            heroBox.setTranslationY(0);
+            return;
+        }
+        if (heroTitle.getMaxLines() > 1 && heroTitle.getLineCount() > 1) {
+            heroTitle.setMaxLines(1);                      // first: one line, then measure again
+            heroBox.post(this::fitHero);
+            return;
+        }
+        float minTop = dp(56);                             // under the top bar (time · Wi-Fi)
+        heroBox.setTranslationY(Math.max(minTop - top, limit - heroBox.getHeight() - top));
+    }
 
     private void hideHero() {
         heroCard = null;
+        if (heroUp) {
+            heroUp = false;
+            updateClock();
+        }
         long d = lite ? 0 : 220;
         for (View v : heroViews) v.animate().alpha(0f).setDuration(d).start();
         if (clockBox != null && !faded) clockBox.animate().alpha(1f).setDuration(d).start();
@@ -2059,7 +2110,8 @@ public class ZhLauncherActivity extends Activity {
         c.addView(npBtn("skip-forward", "next"));
         c.setVisibility(View.GONE);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, gravity);
-        lp.setMargins(left, top, 0, 0);
+        if ((gravity & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.END) lp.setMargins(0, top, left, 0);
+        else lp.setMargins(left, top, 0, 0);
         wallView.addView(c, lp);
         npCard = c;
     }
@@ -2341,7 +2393,9 @@ public class ZhLauncherActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setClipChildren(false);
         Set<String> allowed = ZhHomeExtras.kidsApps();
-        View kw = kwRow(dp(240), dp(135), 6, allowed);
+        float kks = ZhHomeExtras.pct(ZhHomeExtras.L_CARDS);
+        View kw = kwRow(dp(Math.round(240 * kks)), dp(Math.round(135 * kks)), 6, allowed);
+        kwAnchor = kw;
         if (kw != null) {
             LinearLayout.LayoutParams kl = new LinearLayout.LayoutParams(-2, -2);
             kl.bottomMargin = dp(14);

@@ -78,6 +78,41 @@ final class ZhHomeExtras {
     static final String K_STRIKES = "zh_lite_strikes";    // slow-start times, "t1,t2"
     static final String K_LITE_TOLD = "zh_lite_told";
 
+    // ---- layout on the TV, adjusted from the phone (TV wallpaper → Layout on the TV)
+    static final String L_CLOCK = "zh_lay_clock";         // clock size, % (100)
+    static final String L_CLOCK_X = "zh_lay_clock_x";     // "left" · "center" · "right"
+    static final String L_CLOCK_Y = "zh_lay_clock_y";     // clock up / down, dp (0)
+    static final String L_TILES = "zh_lay_tiles";         // app icons size, % (100)
+    static final String L_CARDS = "zh_lay_cards";         // Keep watching cards size, % (100)
+    static final String L_DOCK_Y = "zh_lay_dock_y";       // bottom bar up / down, dp (0)
+    static final String L_HERO = "zh_lay_hero";           // focused show's title: "big" · "small" · "off"
+
+    /** A size setting as a factor (0.5 – 1.6). */
+    static float pct(String k) {
+        return Math.max(50, Math.min(160, Store.getInt(k, 100))) / 100f;
+    }
+
+    static int off(String k) {
+        return Math.max(-60, Math.min(260, Store.getInt(k, 0)));
+    }
+
+    /** "www.1TamilMV.fr - Mookuthi Amman 2 (2026) Tamil HQ HDRip.mkv" → "Mookuthi Amman 2 (2026)". */
+    static String cleanTitle(String t) {
+        if (t == null) return "";
+        String s = t.trim();
+        s = s.replaceAll("(?i)\\.(mkv|mp4|avi|mov|m4v|ts|webm)$", "");
+        s = s.replaceAll("(?i)^\\s*(www\\.)?[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,6}\\s*[-–:|]+\\s*", "");
+        s = s.replaceAll("(?i)^\\[[^\\]]*\\]\\s*", "");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(.*?[\\(\\[]\\s*(19|20)\\d\\d\\s*[\\)\\]])").matcher(s);
+        if (m.find() && m.group(1).length() >= 4) s = m.group(1).replace('[', '(').replace(']', ')');
+        else {
+            java.util.regex.Matcher y = java.util.regex.Pattern.compile("^(.*?\\b(19|20)\\d\\d)\\b").matcher(s.replace('.', ' ').replace('_', ' '));
+            if (y.find() && y.group(1).length() >= 6) s = y.group(1);
+        }
+        s = s.replace('_', ' ').replaceAll("\\s+", " ").trim();
+        return s.isEmpty() ? t.trim() : s;
+    }
+
     static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
 
@@ -222,7 +257,7 @@ final class ZhHomeExtras {
                     if (Broadcast.fromBroadcast(w.t) || w.len <= 0 || w.pos <= 0 || w.pos > w.len - 60000) continue;
                     Card k = new Card();
                     k.w = w;
-                    k.title = w.t;
+                    k.title = cleanTitle(w.t);
                     k.pkg = me;
                     k.pos = w.pos;
                     k.dur = w.len;
@@ -246,7 +281,7 @@ final class ZhHomeExtras {
                     if (has(cu, "browsable") && lng(cu, "browsable") == 0) continue;
                     Card k = new Card();
                     k.pkg = pkg;
-                    k.title = str(cu, android.media.tv.TvContract.WatchNextPrograms.COLUMN_TITLE);
+                    k.title = cleanTitle(str(cu, android.media.tv.TvContract.WatchNextPrograms.COLUMN_TITLE));
                     if (k.title.isEmpty() || !seen.add(pkg + "|" + k.title)) continue;
                     String ep = str(cu, android.media.tv.TvContract.WatchNextPrograms.COLUMN_EPISODE_TITLE);
                     String sn = str(cu, android.media.tv.TvContract.WatchNextPrograms.COLUMN_SEASON_DISPLAY_NUMBER);
@@ -907,7 +942,11 @@ final class ZhHomeExtras {
             o.put("x_kw", kwOn()).put("x_np", Store.getBool(K_NP, true)).put("x_lite", Store.getStr(K_LITE, "auto"))
                     .put("x_tint", Store.getBool(K_TINT, true)).put("x_idle", Store.getInt(K_IDLE, 5))
                     .put("x_start", Store.getStr(K_START, "apps")).put("x_click", click()).put("x_kids", kids())
-                    .put("x_sleep", Store.getLong(K_SLEEP_AT, 0) > System.currentTimeMillis() ? sleepLeft() : "");
+                    .put("x_sleep", Store.getLong(K_SLEEP_AT, 0) > System.currentTimeMillis() ? sleepLeft() : "")
+                    .put("x_lay_clock", Store.getInt(L_CLOCK, 100)).put("x_lay_clock_x", Store.getStr(L_CLOCK_X, "center"))
+                    .put("x_lay_clock_y", Store.getInt(L_CLOCK_Y, 0)).put("x_lay_tiles", Store.getInt(L_TILES, 100))
+                    .put("x_lay_cards", Store.getInt(L_CARDS, 100)).put("x_lay_dock_y", Store.getInt(L_DOCK_Y, 0))
+                    .put("x_lay_hero", Store.getStr(L_HERO, "big"));
         } catch (Throwable ignored) {
         }
     }
@@ -942,6 +981,33 @@ final class ZhHomeExtras {
                 sleepIn(c, Integer.parseInt(p.get("x_sleep").trim()));
             } catch (Throwable ignored) {
             }
+        }
+        for (String k : new String[]{L_CLOCK, L_TILES, L_CARDS}) {
+            String v = p.get("x_" + k.substring(3));          // x_lay_clock, x_lay_tiles, x_lay_cards
+            if (v != null) try {
+                Store.putInt(k, Math.max(50, Math.min(160, Integer.parseInt(v.trim()))));
+            } catch (Throwable ignored) {
+            }
+        }
+        for (String k : new String[]{L_CLOCK_Y, L_DOCK_Y}) {
+            String v = p.get("x_" + k.substring(3));
+            if (v != null) try {
+                Store.putInt(k, Math.max(-60, Math.min(260, Integer.parseInt(v.trim()))));
+            } catch (Throwable ignored) {
+            }
+        }
+        if (p.containsKey("x_lay_clock_x")) {
+            String v = p.get("x_lay_clock_x");
+            Store.putStr(L_CLOCK_X, "left".equals(v) || "right".equals(v) ? v : "center");
+        }
+        if (p.containsKey("x_lay_hero")) {
+            String v = p.get("x_lay_hero");
+            Store.putStr(L_HERO, "small".equals(v) || "off".equals(v) ? v : "big");
+        }
+        if (p.containsKey("x_lay_reset")) {
+            for (String k : new String[]{L_CLOCK, L_TILES, L_CARDS, L_CLOCK_Y, L_DOCK_Y}) Store.remove(k);
+            Store.putStr(L_CLOCK_X, "center");
+            Store.putStr(L_HERO, "big");
         }
         if (p.containsKey("x_kids_off")) {
             if (pinOk(p.get("x_kids_off"))) {

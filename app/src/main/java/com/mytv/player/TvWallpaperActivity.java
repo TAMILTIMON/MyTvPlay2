@@ -341,8 +341,24 @@ public class TvWallpaperActivity extends Activity {
         extrasBox.setBackground(Ui.card(this, Ui.CARD, 0, 16));
         col.addView(extrasBox);
 
+        // ---- 📐 Layout on the TV: sizes and places, changed at once on the TV
+        TextView lh = Ui.text(this, 13, Ui.DIM, true);
+        lh.setText(T.t("LAYOUT ON THE TV — sizes and places"));
+        lh.setPadding(dp(4), dp(22), 0, dp(4));
+        col.addView(lh);
+        TextView lt = Ui.text(this, 12, Ui.DIM, false);
+        lt.setText(T.t("Tip: in the preview at the top you can also drag the clock (left · centre · right, up · down) and the app bar (up · down)."));
+        lt.setPadding(dp(4), 0, dp(4), dp(8));
+        col.addView(lt);
+        layoutBox = new LinearLayout(this);
+        layoutBox.setOrientation(LinearLayout.VERTICAL);
+        layoutBox.setBackground(Ui.card(this, Ui.CARD, 0, 16));
+        col.addView(layoutBox);
+        dragSetup();
+
         drawOptions();
         drawExtras();
+        drawLayout();
         applyLook();
         loadFromTv();
     }
@@ -410,6 +426,161 @@ public class TvWallpaperActivity extends Activity {
             ((LinearLayout) k).getChildAt(1).setOnClickListener(v -> kidsOff());
             extrasBox.addView(k);
         }
+    }
+
+    // ---------------------------------------------------------------- 📐 layout on the TV
+
+    private LinearLayout layoutBox;
+    private int lClock = 100, lClockY = 0, lTiles = 100, lCards = 100, lDockY = 0;
+    private String lClockX = "center", lHero = "big";
+
+    private void drawLayout() {
+        layoutBox.removeAllViews();
+        layoutBox.addView(stepRow(T.t("Clock size"), lClock + "%", -10, 10, d -> {
+            lClock = Math.max(50, Math.min(160, lClock + d));
+            sendX("x_lay_clock", String.valueOf(lClock));
+        }));
+        String[] xv = {"left", "center", "right"};
+        layoutBox.addView(chipRow(T.t("Clock place"), T.t("Theme 1 (centred clock); Cinema keeps it at the top left"),
+                new String[]{T.t("Left"), T.t("Centre"), T.t("Right")}, java.util.Arrays.asList(xv).indexOf(lClockX), i -> {
+                    lClockX = xv[i];
+                    sendX("x_lay_clock_x", lClockX);
+                    applyLayoutPreview();
+                }));
+        layoutBox.addView(stepRow(T.t("Clock up / down"), (lClockY > 0 ? "↓ " : lClockY < 0 ? "↑ " : "") + Math.abs(lClockY), -10, 10, d -> {
+            lClockY = Math.max(-60, Math.min(260, lClockY + d));
+            sendX("x_lay_clock_y", String.valueOf(lClockY));
+        }));
+        layoutBox.addView(stepRow(T.t("App icons size"), lTiles + "%", -10, 10, d -> {
+            lTiles = Math.max(50, Math.min(160, lTiles + d));
+            sendX("x_lay_tiles", String.valueOf(lTiles));
+        }));
+        layoutBox.addView(stepRow(T.t("Keep watching cards size"), lCards + "%", -10, 10, d -> {
+            lCards = Math.max(50, Math.min(160, lCards + d));
+            sendX("x_lay_cards", String.valueOf(lCards));
+        }));
+        layoutBox.addView(stepRow(T.t("Bottom bar up / down"), (lDockY > 0 ? "↑ " : lDockY < 0 ? "↓ " : "") + Math.abs(lDockY), 10, -10, d -> {
+            lDockY = Math.max(-60, Math.min(260, lDockY + d));
+            sendX("x_lay_dock_y", String.valueOf(lDockY));
+        }));
+        String[] hv = {"big", "small", "off"};
+        layoutBox.addView(chipRow(T.t("Title of the selected show"), T.t("The big picture and title when a Keep watching card is selected"),
+                new String[]{T.t("Big"), T.t("Small"), T.t("Off")}, java.util.Arrays.asList(hv).indexOf(lHero), i -> {
+                    lHero = hv[i];
+                    sendX("x_lay_hero", lHero);
+                }));
+        android.widget.Button reset = Ui.button(this, T.t("Reset layout"), false);
+        reset.setOnClickListener(v -> {
+            lClock = lTiles = lCards = 100;
+            lClockY = lDockY = 0;
+            lClockX = "center";
+            lHero = "big";
+            sendX("x_lay_reset", "1");
+            drawLayout();
+        });
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, dp(46));
+        rl.setMargins(dp(14), dp(6), dp(14), dp(12));
+        layoutBox.addView(reset, rl);
+        applyLayoutPreview();
+    }
+
+    private interface Step {
+        void by(int d);
+    }
+
+    /** "Clock size   [−]  110%  [+]" */
+    private View stepRow(String label, String value, final int minus, final int plus, final Step step) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(16), dp(8), dp(10), dp(8));
+        TextView a = Ui.text(this, 15, Ui.TEXT, false);
+        a.setText(label);
+        r.addView(a, new LinearLayout.LayoutParams(0, -2, 1));
+        r.addView(chip("  −  ", false, v -> {
+            step.by(minus);
+            drawLayout();
+        }));
+        TextView val = Ui.text(this, 14, Ui.TEXT, true);
+        val.setText(value);
+        val.setGravity(Gravity.CENTER);
+        val.setMinWidth(dp(56));
+        r.addView(val);
+        r.addView(chip("  +  ", false, v -> {
+            step.by(plus);
+            drawLayout();
+        }));
+        return r;
+    }
+
+    /** The preview at the top follows the layout (roughly: the phone is much smaller than the TV). */
+    private void applyLayoutPreview() {
+        if (pClock == null || preview == null) return;
+        float f = preview.getWidth() > 0 ? preview.getWidth() / (float) dp(960) : 0.36f;
+        pClock.setTextSize(40 * lClock / 100f);
+        pDate.setTextSize(9 * lClock / 100f);
+        ((LinearLayout) centreClock).setGravity("left".equals(lClockX) ? Gravity.START : "right".equals(lClockX) ? Gravity.END : Gravity.CENTER_HORIZONTAL);
+        centreClock.setPadding(dp(14), 0, dp(14), 0);
+        centreClock.setTranslationY(dp(lClockY) * f);
+        wallDock.setPivotY(wallDock.getHeight());
+        wallDock.setPivotX(wallDock.getWidth() / 2f);
+        wallDock.setScaleX(lTiles / 100f);
+        wallDock.setScaleY(lTiles / 100f);
+        wallDock.setTranslationY(-dp(lDockY) * f);
+    }
+
+    /** Drag the clock (left · centre · right, up · down) and the app bar (up · down) in the preview. */
+    private void dragSetup() {
+        final float[] start = new float[3];
+        centreClock.setOnTouchListener((v, e) -> {
+            float f = preview.getWidth() > 0 ? preview.getWidth() / (float) dp(960) : 0.36f;
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    start[0] = e.getRawY();
+                    start[1] = v.getTranslationY();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    v.setTranslationY(start[1] + e.getRawY() - start[0]);
+                    float x = e.getRawX();
+                    int[] p = new int[2];
+                    preview.getLocationOnScreen(p);
+                    float rel = (x - p[0]) / Math.max(1, preview.getWidth());
+                    String nx = rel < 0.33f ? "left" : rel > 0.67f ? "right" : "center";
+                    if (!nx.equals(lClockX)) {
+                        lClockX = nx;
+                        ((LinearLayout) v).setGravity("left".equals(nx) ? Gravity.START : "right".equals(nx) ? Gravity.END : Gravity.CENTER_HORIZONTAL);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    lClockY = Math.max(-60, Math.min(260, Math.round(v.getTranslationY() / Math.max(0.01f, f) / getResources().getDisplayMetrics().density / 5f) * 5));
+                    sendX("x_lay_clock_x", lClockX);
+                    sendX("x_lay_clock_y", String.valueOf(lClockY));
+                    drawLayout();
+                    return true;
+                default:
+                    return true;
+            }
+        });
+        wallDock.setOnTouchListener((v, e) -> {
+            float f = preview.getWidth() > 0 ? preview.getWidth() / (float) dp(960) : 0.36f;
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    start[0] = e.getRawY();
+                    start[2] = v.getTranslationY();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    v.setTranslationY(Math.min(0, start[2] + e.getRawY() - start[0]));
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    lDockY = Math.max(-60, Math.min(260, Math.round(-v.getTranslationY() / Math.max(0.01f, f) / getResources().getDisplayMetrics().density / 5f) * 5));
+                    sendX("x_lay_dock_y", String.valueOf(lDockY));
+                    drawLayout();
+                    return true;
+                default:
+                    return true;
+            }
+        });
     }
 
     private interface Pick {
@@ -930,6 +1101,14 @@ public class TvWallpaperActivity extends Activity {
                         xIdle = o.optInt("x_idle", 5);
                         xSleep = o.optString("x_sleep", "");
                         drawExtras();
+                        lClock = o.optInt("x_lay_clock", 100);
+                        lClockX = o.optString("x_lay_clock_x", "center");
+                        lClockY = o.optInt("x_lay_clock_y", 0);
+                        lTiles = o.optInt("x_lay_tiles", 100);
+                        lCards = o.optInt("x_lay_cards", 100);
+                        lDockY = o.optInt("x_lay_dock_y", 0);
+                        lHero = o.optString("x_lay_hero", "big");
+                        drawLayout();
                     }
                     depthSw.setChecked(depth);
                     dimBar.setProgress(dim);
