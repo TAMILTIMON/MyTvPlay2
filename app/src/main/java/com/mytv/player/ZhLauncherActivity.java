@@ -105,9 +105,10 @@ public class ZhLauncherActivity extends Activity {
     private final Runnable shiftRun = new Runnable() {         // OLED: the clock moves a little while faded
         @Override
         public void run() {
-            if (!faded || clockBox == null) return;
-            clockBox.setTranslationX((float) ((Math.random() - 0.5) * dp(24)));
-            clockBox.setTranslationY((float) ((Math.random() - 0.5) * dp(16)));
+            View box = idleClock != null ? (View) idleClock.getParent() : clockBox;
+            if (!faded || box == null) return;
+            box.setTranslationX((float) ((Math.random() - 0.5) * dp(24)));
+            box.setTranslationY((float) ((Math.random() - 0.5) * dp(16)));
             main.postDelayed(this, 60000);
         }
     };
@@ -341,6 +342,9 @@ public class ZhLauncherActivity extends Activity {
             faded = false;
             main.removeCallbacks(shiftRun);
         }
+        idleLayer = null;
+        idleClock = null;
+        idleDate = null;
         if (ZhHomeExtras.kids()) {                        // 🧒 kids mode wins over every theme
             fullView = false;
             scroll.setVisibility(View.GONE);
@@ -1382,6 +1386,11 @@ public class ZhLauncherActivity extends Activity {
         clock.setText(new SimpleDateFormat(h24 ? "HH:mm" : "h:mm", Locale.getDefault()).format(now));
         date.setText(new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now));
         if (tintView != null) tintView.setBackgroundColor(ZhHomeExtras.tint());
+        if (idleClock != null) {
+            Date nw = new Date();
+            idleClock.setText(new SimpleDateFormat(android.text.format.DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm", Locale.getDefault()).format(nw));
+            idleDate.setText(new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(nw));
+        }
         String[] n = netState();
         net.setText(n[1]);
         net.setCompoundDrawablesWithIntrinsicBounds(new UiKit.Icon(this, n[0], 18, 0xB3FFFFFF), null, null, null);
@@ -2106,11 +2115,81 @@ public class ZhLauncherActivity extends Activity {
             if (keepViews.contains(v)) continue;
             v.animate().alpha(0f).setDuration(lite ? 0 : 900).start();
         }
+        showIdlePicture();
         main.postDelayed(shiftRun, 60000);
+    }
+
+    // ---------------------------------------------------------------- the idle clock's own picture (set from the phone)
+
+    private FrameLayout idleLayer;
+    private TextView idleClock, idleDate;
+
+    /**
+     * Idle with its own picture: the photo full screen, the big clock, and the person drawn again in front of it
+     * (like an iPhone lock screen). Decoded only now and let go when a key is pressed — nothing kept in memory.
+     */
+    private void showIdlePicture() {
+        java.io.File f = Wall.idleFile(this, false);
+        if (!f.exists()) return;                          // none: the home wallpaper stays, as before
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int maxW = lite ? Math.min(1280, Math.max(960, sw)) : Math.max(1280, sw);
+        Bitmap ib = Wall.load(f, maxW, lite);
+        if (ib == null) return;
+        Bitmap ifg = Store.getBool(Wall.K_IDLE_DEPTH, false) ? Wall.load(Wall.idleFile(this, true), maxW, false) : null;
+        idleLayer = new FrameLayout(this);
+        ImageView b = new ImageView(this);
+        b.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        b.setImageBitmap(ib);
+        idleLayer.addView(b, new FrameLayout.LayoutParams(-1, -1));
+        int dim = Store.getInt(Wall.K_DIM, 20);
+        if (dim > 0) {
+            View d = new View(this);
+            d.setBackgroundColor(Color.argb(Math.min(204, dim * 255 / 100), 0, 0, 0));
+            idleLayer.addView(d, new FrameLayout.LayoutParams(-1, -1));
+        }
+        View t = new View(this);
+        t.setBackgroundColor(ZhHomeExtras.tint());
+        idleLayer.addView(t, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout ck = new LinearLayout(this);
+        ck.setOrientation(LinearLayout.VERTICAL);
+        ck.setGravity(Gravity.CENTER_HORIZONTAL);
+        int col = Wall.color();
+        idleDate = Ui.text(this, 22, col, false);
+        idleDate.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        idleDate.setShadowLayer(dp(9), 0, dp(1), 0x59000000);
+        idleClock = Ui.text(this, 150, col, false);
+        idleClock.setIncludeFontPadding(false);
+        idleClock.setTypeface(Wall.typeface());
+        if (!"thin".equals(Store.getStr(Wall.K_STYLE, "bold"))) idleClock.setLetterSpacing(-0.03f);
+        idleClock.setShadowLayer(dp(14), 0, dp(2), 0x59000000);
+        ck.addView(idleDate);
+        ck.addView(idleClock);
+        FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+        cl.topMargin = dp(44);
+        idleLayer.addView(ck, cl);
+        if (ifg != null) {
+            ImageView fgi = new ImageView(this);
+            fgi.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            fgi.setImageBitmap(ifg);
+            idleLayer.addView(fgi, new FrameLayout.LayoutParams(-1, -1));
+        }
+        idleLayer.setAlpha(0f);
+        wallView.addView(idleLayer, new FrameLayout.LayoutParams(-1, -1));
+        idleLayer.animate().alpha(1f).setDuration(lite ? 0 : 900).start();
+        updateClock();
+    }
+
+    private void hideIdlePicture() {
+        if (idleLayer == null) return;
+        wallView.removeView(idleLayer);                   // the pictures go with it
+        idleLayer = null;
+        idleClock = null;
+        idleDate = null;
     }
 
     private void fadeIn() {
         faded = false;
+        hideIdlePicture();
         main.removeCallbacks(shiftRun);
         for (int i = 0; i < wallView.getChildCount(); i++) {
             View v = wallView.getChildAt(i);
@@ -2501,9 +2580,24 @@ public class ZhLauncherActivity extends Activity {
         static final String K_DIM = "zh_wall_dim";        // 0..80 %
         static final String K_DEPTH = "zh_wall_depth";    // person in front of the clock
         static final String K_VER = "zh_wall_ver";        // changes → ZH Home reloads the pictures
+        static final String K_IDLE_DEPTH = "zh_idle_depth"; // idle picture: person in front of the clock
 
         static java.io.File file(Context c, boolean fg) {
             return new java.io.File(c.getFilesDir(), fg ? "zh_wall_fg.png" : "zh_wall.jpg");
+        }
+
+        /** The idle clock's own picture (and its person layer); none = the home wallpaper is used. */
+        static java.io.File idleFile(Context c, boolean fg) {
+            return new java.io.File(c.getFilesDir(), fg ? "zh_idle_fg.png" : "zh_idle.jpg");
+        }
+
+        static void clearIdle(Context c) {
+            //noinspection ResultOfMethodCallIgnored
+            idleFile(c, false).delete();
+            //noinspection ResultOfMethodCallIgnored
+            idleFile(c, true).delete();
+            Store.putBool(K_IDLE_DEPTH, false);
+            changed();
         }
 
         static boolean isImage(java.io.File f) {
@@ -2581,7 +2675,8 @@ public class ZhLauncherActivity extends Activity {
                         .put("dim", Store.getInt(K_DIM, 20)).put("depth", Store.getBool(K_DEPTH, false))
                         .put("hasWall", file(c, false).exists()).put("hasDepth", file(c, true).exists())
                         .put("layout", Store.getStr(K_LAYOUT, "wall")).put("model", Build.MODEL)
-                        .put("city", Store.getStr(ZhWeather.K_CITY, "")).put("face", Store.getInt(StandByView.K_FACE, 0));
+                        .put("city", Store.getStr(ZhWeather.K_CITY, "")).put("face", Store.getInt(StandByView.K_FACE, 0))
+                        .put("hasIdle", idleFile(c, false).exists()).put("idleDepth", Store.getBool(K_IDLE_DEPTH, false));
             } catch (Throwable ignored) {
             }
             return o;

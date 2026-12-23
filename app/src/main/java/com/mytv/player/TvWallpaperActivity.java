@@ -119,6 +119,18 @@ public class TvWallpaperActivity extends Activity {
         head.addView(ht);
         col.addView(head);
 
+        // ---- which picture: the home screen's, or the idle (after 5 min, only the clock) one
+        LinearLayout tg = new LinearLayout(this);
+        tg.setGravity(Gravity.CENTER_VERTICAL);
+        tg.setPadding(0, dp(16), 0, 0);
+        TextView tgl = Ui.text(this, 13, Ui.DIM, false);
+        tgl.setText(T.t("Picture for") + "  ");
+        tg.addView(tgl);
+        targetRow = new LinearLayout(this);
+        tg.addView(targetRow);
+        col.addView(tg);
+        drawTarget();
+
         // ---- the 16:9 TV preview (drag to move, pinch to zoom)
         preview = new FrameLayout(this);
         preview.setBackground(Ui.card(this, 0xFF1A1D26, Ui.STROKE, 16));
@@ -469,6 +481,27 @@ public class TvWallpaperActivity extends Activity {
                 }).setNegativeButton(T.t("Cancel"), null).show();
     }
 
+    // ---------------------------------------------------------------- home picture · idle picture
+
+    private boolean forIdle;
+    private LinearLayout targetRow;
+
+    private void drawTarget() {
+        targetRow.removeAllViews();
+        targetRow.addView(chip(T.t("Home"), !forIdle, v -> {
+            forIdle = false;
+            drawTarget();
+            if (wallDock != null) applyLook();
+        }));
+        targetRow.addView(chip(T.t("Idle clock"), forIdle, v -> {
+            forIdle = true;
+            drawTarget();
+            if (wallDock != null) applyLook();
+            toast(T.t("Shown after a few minutes with no key pressed: your photo, the big clock, the person in front of it"));
+        }));
+        if (send != null) send.setText(forIdle ? T.t("Set as idle picture on TV") : T.t("Set on TV"));
+    }
+
     private View optRow(String label, String sub, View control) {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -587,11 +620,12 @@ public class TvWallpaperActivity extends Activity {
 
     /** The preview follows the choices: clock font / colour, dim. */
     private void applyLook() {
-        boolean cin = "cinema".equals(theme);
+        boolean cin = "cinema".equals(theme) && !forIdle;      // the idle picture always has the big clock
         centreClock.setVisibility(cin ? View.GONE : View.VISIBLE);
         wallDock.setVisibility(cin ? View.GONE : View.VISIBLE);
         cinemaTop.setVisibility(cin ? View.VISIBLE : View.GONE);
         cinemaDock.setVisibility(cin ? View.VISIBLE : View.GONE);
+        if (forIdle) wallDock.setVisibility(View.GONE);       // idle: no apps, only the clock
         int c = Color.parseColor(color);
         pClock.setTextColor(c);
         pDate.setTextColor(c);
@@ -803,7 +837,7 @@ public class TvWallpaperActivity extends Activity {
                     Bitmap pic = render(1920, 1080);
                     ByteArrayOutputStream jpg = new ByteArrayOutputStream();
                     pic.compress(Bitmap.CompressFormat.JPEG, 88, jpg);
-                    JSONObject r = TvClient.upload(ip, "/wallpaper?part=bg", "wall.jpg", jpg.toByteArray());
+                    JSONObject r = TvClient.upload(ip, "/wallpaper?part=" + (forIdle ? "idle_bg" : "bg"), "wall.jpg", jpg.toByteArray());
                     if (!r.optBoolean("ok", true) && r.has("error")) throw new Exception(r.optString("error"));
                 }
                 if (depth && src != null) {
@@ -812,7 +846,7 @@ public class TvWallpaperActivity extends Activity {
                     if (fg != null) {
                         ByteArrayOutputStream png = new ByteArrayOutputStream();
                         fg.compress(Bitmap.CompressFormat.PNG, 100, png);
-                        TvClient.upload(ip, "/wallpaper?part=fg", "wall_fg.png", png.toByteArray());
+                        TvClient.upload(ip, "/wallpaper?part=" + (forIdle ? "idle_fg" : "fg"), "wall_fg.png", png.toByteArray());
                         depthSent = true;
                     }
                 }
@@ -820,7 +854,7 @@ public class TvWallpaperActivity extends Activity {
                 p.put("style", style);
                 p.put("color", color);
                 p.put("dim", String.valueOf(dim));
-                if (src != null || !depth) p.put("depth", depthSent ? "1" : "0");
+                if (src != null || !depth) p.put(forIdle ? "idle_depth" : "depth", depthSent ? "1" : "0");
                 p.put("layout", theme);
                 p.put("face", String.valueOf(face));
                 if (!lat.isEmpty()) {
@@ -829,7 +863,7 @@ public class TvWallpaperActivity extends Activity {
                     p.put("city", city);
                 }
                 TvClient.post(ip, "/wallcfg", p);
-                msg = T.t("Done — ZH Home on the TV is updated")
+                msg = T.t(forIdle ? "Done — the idle clock on the TV has your picture" : "Done — ZH Home on the TV is updated")
                         + (depth && src != null && !depthSent ? " (" + T.t("no person found, so no depth effect") + ")" : "");
             } catch (TvClient.AuthNeeded e) {
                 msg = T.t("Pair this phone with the TV first: ZH Remote → enter the PIN shown on the TV");
@@ -850,12 +884,13 @@ public class TvWallpaperActivity extends Activity {
             toast(T.t("Connect to your TV first (ZH Remote)"));
             return;
         }
-        new UiDialog(this).setTitle(T.t("Remove the wallpaper from the TV?"))
+        final boolean idle = forIdle;
+        new UiDialog(this).setTitle(T.t(idle ? "Remove the idle picture from the TV?" : "Remove the wallpaper from the TV?"))
                 .setPositiveButton(T.t("Remove"), (d, w) -> new Thread(() -> {
                     String m;
                     try {
                         Map<String, String> p = new HashMap<>();
-                        p.put("clear", "1");
+                        p.put(idle ? "idle_clear" : "clear", "1");
                         TvClient.post(ip, "/wallcfg", p);
                         m = T.t("Wallpaper removed");
                     } catch (Throwable e) {

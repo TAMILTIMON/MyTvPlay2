@@ -640,8 +640,10 @@ public class WebServer extends NanoHTTPD {
                 case "/wallpaper": {
                     String tmp = files.get("file");
                     if (tmp == null) return fail("No picture");
-                    boolean fg = "fg".equals(val(p, "part"));
-                    File out = ZhLauncherActivity.Wall.file(ctx, fg);
+                    String partName = val(p, "part");
+                    boolean idlePic = partName.startsWith("idle_");             // the idle clock's own picture
+                    boolean fg = "fg".equals(partName) || "idle_fg".equals(partName);
+                    File out = idlePic ? ZhLauncherActivity.Wall.idleFile(ctx, fg) : ZhLauncherActivity.Wall.file(ctx, fg);
                     File part = new File(out.getPath() + ".part");
                     try (InputStream in = new FileInputStream(tmp);
                          java.io.OutputStream o = new java.io.FileOutputStream(part)) {
@@ -658,7 +660,8 @@ public class WebServer extends NanoHTTPD {
                     out.delete();
                     if (!part.renameTo(out)) return fail("Couldn't save the picture on the TV");
                     ZhLauncherActivity.Wall.changed();
-                    return msg(fg ? "Depth layer saved" : "Wallpaper saved on the TV");
+                    return msg(idlePic ? (fg ? "Idle depth layer saved" : "Idle picture saved on the TV")
+                            : fg ? "Depth layer saved" : "Wallpaper saved on the TV");
                 }
                 case "/vfx": {                                        // 🎚 Equalizer Pro for the video player, from the phone
                     if (!val(p, "get").isEmpty()) {
@@ -673,6 +676,15 @@ public class WebServer extends NanoHTTPD {
                     if (!val(p, "clear").isEmpty()) {
                         ZhLauncherActivity.Wall.clear(ctx);
                         return msg("Wallpaper removed");
+                    }
+                    if (!val(p, "idle_clear").isEmpty()) {
+                        ZhLauncherActivity.Wall.clearIdle(ctx);
+                        return msg("Idle picture removed — the idle clock uses the home wallpaper again");
+                    }
+                    if (p.containsKey("idle_depth")) {
+                        boolean on = "1".equals(val(p, "idle_depth")) || "true".equals(val(p, "idle_depth"));
+                        Store.putBool(ZhLauncherActivity.Wall.K_IDLE_DEPTH, on);
+                        if (!on) ZhLauncherActivity.Wall.idleFile(ctx, true).delete();
                     }
                     if (p.containsKey("style")) Store.putStr(ZhLauncherActivity.Wall.K_STYLE, val(p, "style"));
                     if (p.containsKey("color")) Store.putStr(ZhLauncherActivity.Wall.K_COLOR, val(p, "color"));
