@@ -432,7 +432,7 @@ public class TvWallpaperActivity extends Activity {
 
     private LinearLayout layoutBox;
     private int lClock = 100, lClockY = 0, lTiles = 100, lCards = 100, lDockY = 0;
-    private String lClockX = "center", lHero = "big";
+    private String lClockX = "center", lHero = "clock";
 
     private void drawLayout() {
         layoutBox.removeAllViews();
@@ -463,9 +463,9 @@ public class TvWallpaperActivity extends Activity {
             lDockY = Math.max(-60, Math.min(260, lDockY + d));
             sendX("x_lay_dock_y", String.valueOf(lDockY));
         }));
-        String[] hv = {"big", "small", "off"};
-        layoutBox.addView(chipRow(T.t("Title of the selected show"), T.t("The big picture and title when a Keep watching card is selected"),
-                new String[]{T.t("Big"), T.t("Small"), T.t("Off")}, java.util.Arrays.asList(hv).indexOf(lHero), i -> {
+        String[] hv = {"clock", "big", "small", "off"};
+        layoutBox.addView(chipRow(T.t("Title of the selected show"), T.t("When a Keep watching card is selected. Under the clock: the big clock stays."),
+                new String[]{T.t("Under the clock"), T.t("Big"), T.t("Small"), T.t("Off")}, java.util.Arrays.asList(hv).indexOf(lHero), i -> {
                     lHero = hv[i];
                     sendX("x_lay_hero", lHero);
                 }));
@@ -474,7 +474,7 @@ public class TvWallpaperActivity extends Activity {
             lClock = lTiles = lCards = 100;
             lClockY = lDockY = 0;
             lClockX = "center";
-            lHero = "big";
+            lHero = "clock";
             sendX("x_lay_reset", "1");
             drawLayout();
         });
@@ -1107,7 +1107,7 @@ public class TvWallpaperActivity extends Activity {
                         lTiles = o.optInt("x_lay_tiles", 100);
                         lCards = o.optInt("x_lay_cards", 100);
                         lDockY = o.optInt("x_lay_dock_y", 0);
-                        lHero = o.optString("x_lay_hero", "big");
+                        lHero = o.optString("x_lay_hero", "clock");
                         drawLayout();
                     }
                     depthSw.setChecked(depth);

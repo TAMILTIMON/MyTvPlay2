@@ -223,6 +223,7 @@ public class ZhLauncherActivity extends Activity {
         bgBmp = null;
         fgBmp = null;
         loadedVer = "";
+        if (fullBg != null) fullBg.setImageDrawable(null);
         if (lite) art.clear();
     }
 
@@ -344,6 +345,7 @@ public class ZhLauncherActivity extends Activity {
         heroBox = null;
         heroImg = null;
         heroUp = false;
+        heroUnderClock = false;
         kwAnchor = null;
         fgView = null;
         heroViews.clear();
@@ -388,6 +390,10 @@ public class ZhLauncherActivity extends Activity {
 
     private void renderTheme() {
         if (wallLayout() && !fullView) {
+            if (fullBg != null) {
+                fullBg.setImageDrawable(null);
+                fullBg.setVisibility(View.GONE);
+            }
             scroll.setVisibility(View.GONE);
             wallView.setVisibility(View.VISIBLE);
             if (cinema()) buildCinema();
@@ -396,8 +402,26 @@ public class ZhLauncherActivity extends Activity {
             wallView.setVisibility(View.GONE);
             wallView.removeAllViews();
             scroll.setVisibility(View.VISIBLE);
+            fullBackdrop();
             build();
         }
+    }
+
+    private ImageView fullBg;
+
+    /** All apps / the full layout: your wallpaper behind it too (darker, so the glass tiles read well). */
+    private void fullBackdrop() {
+        loadPictures();
+        if (fullBg == null) {
+            fullBg = new ImageView(this);
+            fullBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            root.addView(fullBg, 0, new FrameLayout.LayoutParams(-1, -1));
+        }
+        if (bgBmp != null) {
+            fullBg.setImageBitmap(bgBmp);
+            fullBg.setColorFilter(new android.graphics.PorterDuffColorFilter(0xA6060810, android.graphics.PorterDuff.Mode.SRC_ATOP));
+            fullBg.setVisibility(View.VISIBLE);
+        } else fullBg.setVisibility(View.GONE);
     }
 
     /** Your photo full-screen, the clock centred at the top (iPhone-like), apps on a frosted bar at the bottom. */
@@ -554,7 +578,7 @@ public class ZhLauncherActivity extends Activity {
                 }
                 String[] names = new String[ins.size()];
                 for (int i = 0; i < names.length; i++) names[i] = (String) ins.get(i)[1];
-                new UiDialog(this).setTitle(T.t("Inputs")).setItems(names, (d, i) -> openInput((String) ins.get(i)[0])).show();
+                new GlassDialog(this).setTitle(T.t("Inputs")).setItems(names, (d, i) -> openInput((String) ins.get(i)[0])).show();
             });
             c.setTag("chip:in");
             chips.addView(c);
@@ -979,7 +1003,7 @@ public class ZhLauncherActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(18), dp(16), dp(18), dp(18));
-        card.setBackground(Ui.card(this, 0xE01C1E26, 0x24FFFFFF, 30));   // see-through glass (no live blur: light on 1 GB TVs)
+        card.setBackground(GlassDialog.glass(this, 30, 0xC71A1D26));   // see-through glass (no live blur: light on 1 GB TVs)
         card.setClickable(true);
 
         // header: time · setup · StandBy faces
@@ -1031,7 +1055,7 @@ public class ZhLauncherActivity extends Activity {
             }
             String[] names = new String[ins.size()];
             for (int i = 0; i < names.length; i++) names[i] = (String) ins.get(i)[1];
-            new UiDialog(this).setTitle(T.t("Inputs")).setItems(names, (d, i) -> openInput((String) ins.get(i)[0])).show();
+            new GlassDialog(this).setTitle(T.t("Inputs")).setItems(names, (d, i) -> openInput((String) ins.get(i)[0])).show();
         }), new LinearLayout.LayoutParams(dp(103), dp(78)));
         View st = ptile("settings", T.t("Settings"), null, false, v -> settings(Settings.ACTION_SETTINGS));
         LinearLayout.LayoutParams stl = new LinearLayout.LayoutParams(dp(103), dp(78));
@@ -1212,9 +1236,10 @@ public class ZhLauncherActivity extends Activity {
         b.setPadding(dp(14), 0, dp(16), 0);
         b.setFocusable(true);
         b.setClickable(true);
-        b.setBackground(Ui.card(this, 0x8012141C, 0x24FFFFFF, 17));
+        b.setBackground(GlassDialog.glass(this, 17, 0x6612141C));
         b.setOnFocusChangeListener((v, has) -> {
-            v.setBackground(Ui.card(this, has ? 0xCC2A2E3A : 0x8012141C, has ? Color.WHITE : 0x24FFFFFF, 17));
+            v.setBackground(has ? new android.graphics.drawable.LayerDrawable(new Drawable[]{GlassDialog.glass(this, 17, 0x59FFFFFF), ring(17)})
+                    : GlassDialog.glass(this, 17, 0x6612141C));
             v.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(lite ? 0 : 120).start();
         });
         b.setOnClickListener(l);
@@ -1229,7 +1254,7 @@ public class ZhLauncherActivity extends Activity {
         final String[] acts = {Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_BLUETOOTH_SETTINGS, Settings.ACTION_DISPLAY_SETTINGS,
                 Settings.ACTION_SOUND_SETTINGS, Settings.ACTION_SETTINGS};
         String[] names = {T.t("Network"), "Bluetooth", T.t("Picture"), T.t("Sound"), T.t("All settings"), T.t("ZH Home setup")};
-        new UiDialog(this).setTitle(T.t("Settings")).setItems(names, (d, i) -> {
+        new GlassDialog(this).setTitle(T.t("Settings")).setItems(names, (d, i) -> {
             if (i == acts.length) {
                 HomeHelper.setupDialog(this);
                 return;
@@ -1483,7 +1508,7 @@ public class ZhLauncherActivity extends Activity {
         FrameLayout f = new FrameLayout(this);
         f.setFocusable(true);
         f.setClickable(true);
-        f.setBackground(Ui.card(this, 0x1AFFFFFF, 0x14FFFFFF, 16));
+        f.setBackground(GlassDialog.glass(this, 16, 0x1FFFFFFF));          // glossy glass tile
         f.setClipToOutline(true);
         if (picture != null) {
             ImageView iv = new ImageView(this);
@@ -1512,7 +1537,7 @@ public class ZhLauncherActivity extends Activity {
         f.setContentDescription(label);
         f.setOnClickListener(click);
         f.setOnFocusChangeListener((v, has) -> {
-            v.setBackground(Ui.card(this, has ? 0x2EFFFFFF : 0x1AFFFFFF, 0x14FFFFFF, 16));
+            v.setBackground(GlassDialog.glass(this, 16, has ? 0x38FFFFFF : 0x1FFFFFFF));
             lift(v, has, glowOf(v), 16);
         });
         if (firstTile == null) firstTile = f;
@@ -1778,6 +1803,13 @@ public class ZhLauncherActivity extends Activity {
         }
     }
 
+    private Drawable ring(float r) {
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(r));
+        g.setStroke(dp(2), 0xEBFFFFFF);
+        return g;
+    }
+
     /** The main colour of a picture (1 × 1 copy), for the glow. */
     private static int avgColour(Drawable d, int def) {
         try {
@@ -1816,7 +1848,7 @@ public class ZhLauncherActivity extends Activity {
         heroShade = null;
         heroCard = null;
         heroViews.clear();
-        if (lite || !ZhHomeExtras.kwOn() || "off".equals(Store.getStr(ZhHomeExtras.L_HERO, "big"))) return;
+        if (lite || !ZhHomeExtras.kwOn() || "off".equals(Store.getStr(ZhHomeExtras.L_HERO, "clock"))) return;
         heroImg = new ImageView(this);
         heroImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
         heroImg.setAlpha(0f);
@@ -1831,15 +1863,17 @@ public class ZhLauncherActivity extends Activity {
 
     /** The words: app, big title, episode / time left, progress. Left side, under the top bar. */
     private void addHeroText(int top) {
-        if ("off".equals(Store.getStr(ZhHomeExtras.L_HERO, "big"))) return;
-        boolean small = "small".equals(Store.getStr(ZhHomeExtras.L_HERO, "big"));
+        String hm = Store.getStr(ZhHomeExtras.L_HERO, "clock");
+        if ("off".equals(hm)) return;
+        heroUnderClock = "clock".equals(hm) && !cinema() && !ZhHomeExtras.kids() && clockBox != null;
+        boolean small = "small".equals(hm) || "clock".equals(hm);
         heroBox = new LinearLayout(this);
         heroBox.setOrientation(LinearLayout.VERTICAL);
         heroBox.setAlpha(0f);
         heroApp = Ui.text(this, 13, Color.WHITE, true);
         heroApp.setLetterSpacing(0.15f);
         heroBox.addView(heroApp);
-        heroTitle = Ui.text(this, small ? 30 : 40, Color.WHITE, true);
+        heroTitle = Ui.text(this, heroUnderClock ? 26 : small ? 30 : 40, Color.WHITE, true);
         heroTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         heroTitle.setLetterSpacing(-0.02f);
         heroTitle.setMaxLines(2);
@@ -1863,6 +1897,15 @@ public class ZhLauncherActivity extends Activity {
         heroBox.addView(ok);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(600), -2, Gravity.TOP | Gravity.START);
         lp.setMargins(dp(56), top, 0, 0);
+        if (heroUnderClock) {                              // under the big clock, lined up with it
+            String cx = Store.getStr(ZhHomeExtras.L_CLOCK_X, "center");
+            int g = "left".equals(cx) ? Gravity.START : "right".equals(cx) ? Gravity.END : Gravity.CENTER_HORIZONTAL;
+            heroBox.setGravity(g);
+            heroTitle.setGravity(g);
+            heroSub.setGravity(g);
+            lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+            lp.setMargins(dp(56), top, dp(56), 0);
+        }
         wallView.addView(heroBox, lp);
         heroViews.add(heroBox);
     }
@@ -1887,13 +1930,15 @@ public class ZhLauncherActivity extends Activity {
             ((View) heroFill.getParent()).setVisibility(View.VISIBLE);
         } else ((View) heroFill.getParent()).setVisibility(View.GONE);
         long d = lite ? 0 : 260;
-        heroTitle.setMaxLines(2);
+        heroTitle.setMaxLines(heroUnderClock ? 1 : 2);
         heroBox.setTranslationY(0);
         heroBox.animate().alpha(1f).setDuration(d).start();
         heroBox.post(this::fitHero);
-        heroUp = true;
-        updateClock();
-        if (clockBox != null && !cinema() && !ZhHomeExtras.kids()) clockBox.animate().alpha(0f).setDuration(d).start();
+        if (!heroUnderClock) {                             // the big clock steps aside; the time shows small by Wi-Fi
+            heroUp = true;
+            updateClock();
+            if (clockBox != null && !cinema() && !ZhHomeExtras.kids()) clockBox.animate().alpha(0f).setDuration(d).start();
+        }
         if (heroImg != null && fgView != null) fgView.animate().alpha(0f).setDuration(d).start();   // the show's picture is in front now
         if (heroImg != null) {
             if (!k.poster.isEmpty()) {
@@ -1910,8 +1955,20 @@ public class ZhLauncherActivity extends Activity {
     private boolean heroUp;
 
     /** Never on top of the cards: the words sit just above the Keep watching row; long titles go to one line. */
+    private boolean heroUnderClock;
+
     private void fitHero() {
         if (heroBox == null || kwAnchor == null || !kwAnchor.isAttachedToWindow()) return;
+        if (heroUnderClock && clockBox != null) {          // just under the clock (it moves with the layout settings)
+            float want = clockBox.getY() + clockBox.getHeight() + dp(6);
+            heroBox.setTranslationY(want - heroBox.getTop());
+            int[] a2 = new int[2], w2 = new int[2];
+            kwAnchor.getLocationInWindow(a2);
+            wallView.getLocationInWindow(w2);
+            float limit2 = a2[1] - w2[1] - dp(12);
+            if (want + heroBox.getHeight() > limit2) heroBox.setTranslationY(Math.max(dp(56), limit2 - heroBox.getHeight()) - heroBox.getTop());
+            return;
+        }
         int[] a = new int[2], w = new int[2];
         kwAnchor.getLocationInWindow(a);
         wallView.getLocationInWindow(w);
@@ -2479,7 +2536,7 @@ public class ZhLauncherActivity extends Activity {
     private void grownUps() {
         ZhHomeExtras.grownUps(this, () -> {
             String[] items = {T.t("Leave kids mode"), T.t("Change the kids' apps or PIN")};
-            new UiDialog(this).setTitle(T.t("Grown-ups")).setItems(items, (d, w) -> {
+            new GlassDialog(this).setTitle(T.t("Grown-ups")).setItems(items, (d, w) -> {
                 if (w == 0) {
                     Store.putBool(ZhHomeExtras.K_KIDS, false);
                     render();
@@ -2535,7 +2592,7 @@ public class ZhLauncherActivity extends Activity {
                 toast(T.t("This app can't be uninstalled"));
             }
         });
-        new UiDialog(this).setTitle(a.label).setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run()).show();
+        new GlassDialog(this).setTitle(a.label).setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run()).show();
     }
 
     private void moveFav(String pkg, int dir) {
@@ -2557,7 +2614,7 @@ public class ZhLauncherActivity extends Activity {
         for (AppEntry a : apps(this)) if (!f.contains(a.pkg) && !a.pkg.equals(getPackageName())) all.add(a);
         String[] names = new String[all.size()];
         for (int i = 0; i < names.length; i++) names[i] = all.get(i).label;
-        new UiDialog(this).setTitle(T.t("Add to favourites")).setItems(names, (d, w) -> {
+        new GlassDialog(this).setTitle(T.t("Add to favourites")).setItems(names, (d, w) -> {
             List<String> l = favList();
             l.add(all.get(w).pkg);
             saveList(K_FAVS, l);
@@ -2868,7 +2925,7 @@ public class ZhLauncherActivity extends Activity {
                     T.t("3. Remove the TV's own home screen (computer + ADB, for experts)"),
                     T.t("Open the TV's own home screen"),
                     "↩ " + T.t("Back to the TV's original home screen (undo everything)")};
-            new UiDialog(a).setTitle(T.t("ZH Home setup") + "\n" + status).setItems(items, (d, w0) -> {
+            new GlassDialog(a).setTitle(T.t("ZH Home setup") + "\n" + status).setItems(items, (d, w0) -> {
                 if (w0 == 0) {                                    // Wallpaper → Cinema → Full → …
                     Store.putStr(K_LAYOUT, cinema() ? "full" : wallLayout() ? "cinema" : "wall");
                     Wall.changed();
@@ -2911,7 +2968,7 @@ public class ZhLauncherActivity extends Activity {
 
         private static void helperDialog(final Activity a) {
             boolean acc = TvAccess.on();
-            new UiDialog(a).setTitle(T.t("Home button helper"))
+            new GlassDialog(a).setTitle(T.t("Home button helper"))
                     .setMessage(T.t("When the TV's own home screen comes up (Home button, or after the TV starts), ZH Home opens over it. "
                             + "Nothing on the TV is turned off — switching this off brings everything back at once.") + "\n\n"
                             + (acc ? "✓ " + T.t("ZH Play's accessibility service is on.")
@@ -2940,7 +2997,7 @@ public class ZhLauncherActivity extends Activity {
                 cmds.append("adb shell pm disable-user --user 0 ").append(p).append('\n');
             }
             String undo = cmds.toString().replace("pm disable-user --user 0", "pm enable");
-            new UiDialog(a).setTitle(T.t("Remove the TV's own home screen (ADB)"))
+            new GlassDialog(a).setTitle(T.t("Remove the TV's own home screen (ADB)"))
                     .setMessage(T.t("For experts, at your own risk. Turn on Developer options and USB / network debugging, then from a computer on the same Wi-Fi:")
                             + "\n\nadb connect <TV IP>\nadb shell cmd role add-role-holder --user 0 android.app.role.HOME " + me + "\n"
                             + (cmds.length() == 0 ? "" : cmds.toString())

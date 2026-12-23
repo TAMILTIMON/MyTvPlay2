@@ -83,7 +83,7 @@ final class ZhHomeUndo {
                 ? "• " + T.t("apps the ZH Home .bat file turned off come back on, Google Assistant included; animations come back") + "\n"
                 : "• " + T.t("apps the .bat file turned off stay off for now: run zh-home-undo.bat on the computer for those (or turn on the Full remote (ADB) in ZH Play settings and do this again)") + "\n")
                 + "\n" + T.t("ZH Play stays, with all its features. ZH Home can be switched on again: ZH Play → Settings → ZH Home.");
-        new UiDialog(a).setTitle(T.t("Back to the TV's original home screen?")).setMessage(msg)
+        new GlassDialog(a).setTitle(T.t("Back to the TV's original home screen?")).setMessage(msg)
                 .setPositiveButton(T.t("Undo now"), (d, w) -> run(a))
                 .setNegativeButton(T.t("Cancel"), null).show();
     }
@@ -107,7 +107,7 @@ final class ZhHomeUndo {
 
     private static void finish(final Activity a, String adbError) {
         if (!stockHomeReady(a)) {                                 // never leave the TV without a home screen
-            new UiDialog(a).setTitle(T.t("ZH Home stays for now"))
+            new GlassDialog(a).setTitle(T.t("ZH Home stays for now"))
                     .setMessage(T.t("The TV's own home screen is still turned off (by the .bat file's step 4), so ZH Home must stay or the TV would have no home screen.")
                             + "\n\n" + T.t("On the computer run zh-home-undo.bat (it turns the TV's home screen back on first), or turn on ZH Play → Settings → Full remote (ADB) and try again.")
                             + (adbError == null ? "" : "\n\n" + adbError))
@@ -142,7 +142,7 @@ final class ZhHomeUndo {
             return;
         }
         if (off()) {
-            new UiDialog(a).setTitle(T.t("Turn ZH Home on again?"))
+            new GlassDialog(a).setTitle(T.t("Turn ZH Home on again?"))
                     .setMessage(T.t("ZH Home comes back. Then, in ZH Home: Settings → ZH Home setup → Home button helper, to make the Home button open it."))
                     .setPositiveButton(T.t("Turn on"), (d, w) -> {
                         setOff(a, false);

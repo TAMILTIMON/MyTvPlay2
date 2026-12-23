@@ -2,7 +2,6 @@ package com.mytv.player;
 
 import android.app.Activity;
 import android.app.AlarmManager;
-import androidx.appcompat.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
@@ -85,7 +84,7 @@ final class ZhHomeExtras {
     static final String L_TILES = "zh_lay_tiles";         // app icons size, % (100)
     static final String L_CARDS = "zh_lay_cards";         // Keep watching cards size, % (100)
     static final String L_DOCK_Y = "zh_lay_dock_y";       // bottom bar up / down, dp (0)
-    static final String L_HERO = "zh_lay_hero";           // focused show's title: "big" · "small" · "off"
+    static final String L_HERO = "zh_lay_hero";           // focused show's title: "clock" (under the clock) · "big" · "small" · "off"
 
     /** A size setting as a factor (0.5 – 1.6). */
     static float pct(String k) {
@@ -564,7 +563,7 @@ final class ZhHomeExtras {
         String[] n = new String[SLEEPS.length];
         for (int i = 0; i < n.length; i++) n[i] = SLEEPS[i] == 0 ? T.t("Off") : SLEEPS[i] + " " + T.t("minutes");
         String left = sleepLeft();
-        new UiDialog(a).setTitle(T.t("Sleep timer") + (left.isEmpty() ? "" : " · " + left + " " + T.t("left")))
+        new GlassDialog(a).setTitle(T.t("Sleep timer") + (left.isEmpty() ? "" : " · " + left + " " + T.t("left")))
                 .setItems(n, (d, i) -> {
                     sleepIn(a, SLEEPS[i]);
                     toast(a, SLEEPS[i] == 0 ? T.t("Sleep timer off") : T.t("The TV sleeps in") + " " + SLEEPS[i] + " " + T.t("minutes"));
@@ -701,7 +700,7 @@ final class ZhHomeExtras {
         dots.setLetterSpacing(0.4f);
         dots.setText("○ ○ ○ ○");
         box.addView(dots, new LinearLayout.LayoutParams(-1, -2));
-        final AlertDialog[] dlg = new AlertDialog[1];
+        final android.app.Dialog[] dlg = new android.app.Dialog[1];
         final Runnable show = () -> {
             StringBuilder d = new StringBuilder();
             for (int i = 0; i < 4; i++) d.append(i == 0 ? "" : " ").append(i < sb.length() ? "●" : "○");
@@ -746,7 +745,7 @@ final class ZhHomeExtras {
             }
             box.addView(row);
         }
-        dlg[0] = new UiDialog(a).setTitle(title).setView(box).setNegativeButton(T.t("Cancel"), null).create();
+        dlg[0] = new GlassDialog(a).setTitle(title).setView(box).setNegativeButton(T.t("Cancel"), null).create();
         dlg[0].setOnKeyListener((di, code, e) -> {
             if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
             if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
@@ -763,7 +762,7 @@ final class ZhHomeExtras {
         });
         dlg[0].show();
         final View f = first;
-        if (f != null) f.post(f::requestFocus);
+        if (f != null) f.postDelayed(f::requestFocus, 120);
     }
 
     // ================================================================== kids mode
@@ -826,7 +825,7 @@ final class ZhHomeExtras {
             names[i] = list.get(i).label;
             chk[i] = on.contains(list.get(i).pkg);
         }
-        new UiDialog(a).setTitle(T.t("Apps the child may open"))
+        new GlassDialog(a).setTitle(T.t("Apps the child may open"))
                 .setMultiChoiceItems(names, chk, (d, i, c) -> chk[i] = c)
                 .setPositiveButton(T.t("Kids mode on"), (d, w) -> {
                     StringBuilder sb = new StringBuilder();
@@ -864,7 +863,7 @@ final class ZhHomeExtras {
                 T.t("Click sound") + ": " + T.t("soft".equals(click) ? "Soft tap" : "none".equals(click) ? "None" : "The TV's own"),
                 T.t("Sleep timer") + (sleepLeft().isEmpty() ? "" : ": " + sleepLeft()),
         };
-        new UiDialog(a).setTitle(T.t("Home extras")).setItems(items, (d, w) -> {
+        new GlassDialog(a).setTitle(T.t("Home extras")).setItems(items, (d, w) -> {
             switch (w) {
                 case 0:
                     if (kwOn() && !kwCanRead(a) && Build.VERSION.SDK_INT >= 26) {
@@ -946,7 +945,7 @@ final class ZhHomeExtras {
                     .put("x_lay_clock", Store.getInt(L_CLOCK, 100)).put("x_lay_clock_x", Store.getStr(L_CLOCK_X, "center"))
                     .put("x_lay_clock_y", Store.getInt(L_CLOCK_Y, 0)).put("x_lay_tiles", Store.getInt(L_TILES, 100))
                     .put("x_lay_cards", Store.getInt(L_CARDS, 100)).put("x_lay_dock_y", Store.getInt(L_DOCK_Y, 0))
-                    .put("x_lay_hero", Store.getStr(L_HERO, "big"));
+                    .put("x_lay_hero", Store.getStr(L_HERO, "clock"));
         } catch (Throwable ignored) {
         }
     }
@@ -1002,12 +1001,12 @@ final class ZhHomeExtras {
         }
         if (p.containsKey("x_lay_hero")) {
             String v = p.get("x_lay_hero");
-            Store.putStr(L_HERO, "small".equals(v) || "off".equals(v) ? v : "big");
+            Store.putStr(L_HERO, "big".equals(v) || "small".equals(v) || "off".equals(v) ? v : "clock");
         }
         if (p.containsKey("x_lay_reset")) {
             for (String k : new String[]{L_CLOCK, L_TILES, L_CARDS, L_CLOCK_Y, L_DOCK_Y}) Store.remove(k);
             Store.putStr(L_CLOCK_X, "center");
-            Store.putStr(L_HERO, "big");
+            Store.putStr(L_HERO, "clock");
         }
         if (p.containsKey("x_kids_off")) {
             if (pinOk(p.get("x_kids_off"))) {
