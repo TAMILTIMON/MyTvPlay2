@@ -636,6 +636,57 @@ public class WebServer extends NanoHTTPD {
                     return msg(playItems(items, val(p, "mode")));
                 }
 
+                // 🖼 ZH Home wallpaper from the phone: part=bg (16:9 JPEG) / part=fg (the person, PNG with see-through)
+                case "/wallpaper": {
+                    String tmp = files.get("file");
+                    if (tmp == null) return fail("No picture");
+                    boolean fg = "fg".equals(val(p, "part"));
+                    File out = ZhLauncherActivity.Wall.file(ctx, fg);
+                    File part = new File(out.getPath() + ".part");
+                    try (InputStream in = new FileInputStream(tmp);
+                         java.io.OutputStream o = new java.io.FileOutputStream(part)) {
+                        byte[] b = new byte[65536];
+                        int n;
+                        while ((n = in.read(b)) > 0) o.write(b, 0, n);
+                    }
+                    if (part.length() < 64 || !ZhLauncherActivity.Wall.isImage(part)) {
+                        //noinspection ResultOfMethodCallIgnored
+                        part.delete();
+                        return fail("That is not a picture");
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    out.delete();
+                    if (!part.renameTo(out)) return fail("Couldn't save the picture on the TV");
+                    ZhLauncherActivity.Wall.changed();
+                    return msg(fg ? "Depth layer saved" : "Wallpaper saved on the TV");
+                }
+                case "/wallcfg": {                                    // style · color · dim · depth · layout · clear
+                    if (!val(p, "clear").isEmpty()) {
+                        ZhLauncherActivity.Wall.clear(ctx);
+                        return msg("Wallpaper removed");
+                    }
+                    if (p.containsKey("style")) Store.putStr(ZhLauncherActivity.Wall.K_STYLE, val(p, "style"));
+                    if (p.containsKey("color")) Store.putStr(ZhLauncherActivity.Wall.K_COLOR, val(p, "color"));
+                    if (p.containsKey("dim")) Store.putInt(ZhLauncherActivity.Wall.K_DIM, Math.max(0, Math.min(80, parseIntSafe(val(p, "dim")))));
+                    if (p.containsKey("depth")) Store.putBool(ZhLauncherActivity.Wall.K_DEPTH, "1".equals(val(p, "depth")) || "true".equals(val(p, "depth")));
+                    if (p.containsKey("layout")) {
+                        String lay = val(p, "layout");
+                        Store.putStr(ZhLauncherActivity.K_LAYOUT, "full".equals(lay) || "cinema".equals(lay) ? lay : "wall");
+                    }
+                    if (p.containsKey("lat") && p.containsKey("lon")) {      // weather place (Cinema theme), chosen on the phone
+                        Store.putStr(ZhWeather.K_LAT, val(p, "lat").replaceAll("[^0-9.\\-]", ""));
+                        Store.putStr(ZhWeather.K_LON, val(p, "lon").replaceAll("[^0-9.\\-]", ""));
+                        Store.putStr(ZhWeather.K_CITY, val(p, "city"));
+                        ZhWeather.reset();
+                    }
+                    if (p.containsKey("face")) Store.putInt(StandByView.K_FACE, Math.max(0, Math.min(StandByView.FACES.length - 1, parseIntSafe(val(p, "face")))));
+                    if ("0".equals(val(p, "depth")) || "false".equals(val(p, "depth"))) ZhLauncherActivity.Wall.dropFg(ctx);   // no depth: old person layer goes
+                    ZhLauncherActivity.Wall.changed();
+                    JSONObject o = ZhLauncherActivity.Wall.info(ctx);
+                    o.put("ok", true).put("msg", "ZH Home updated");
+                    return json(o.toString());
+                }
+
                 case "/torrentupload":
                 case "/mediaupload": {
                     String tmp = files.get("file");
@@ -1541,6 +1592,14 @@ public class WebServer extends NanoHTTPD {
             return json(new JSONObject().put("ok", false).put("msg", m).toString());
         } catch (Exception e) {
             return json("{\"ok\":false}");
+        }
+    }
+
+    private static int parseIntSafe(String v) {
+        try {
+            return Integer.parseInt(v.trim());
+        } catch (Exception e) {
+            return 0;
         }
     }
 }

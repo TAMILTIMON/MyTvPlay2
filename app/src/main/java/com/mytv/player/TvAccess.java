@@ -59,6 +59,7 @@ public class TvAccess extends AccessibilityService {
                 }
             } else if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 editFocused = false;        // left that screen/app — the old field is no longer in front
+                ZhLauncherActivity.HomeHelper.onWindow(this, e.getPackageName(), e.getClassName());   // 🏠 Home → ZH Home (if on)
             }
         } catch (Throwable ignored) {
         }

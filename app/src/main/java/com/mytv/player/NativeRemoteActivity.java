@@ -844,6 +844,7 @@ public class NativeRemoteActivity extends AppCompatActivity {
         board.put("vpn", UiKit.tile(this, "lock", "VPN", T.t("WireGuard / Proton free"), 0xFF10B981, v -> WgVpn.panel(this)));
         board.put("seedr", UiKit.tile(this, "cloud-download", "Seedr", T.t("cloud torrents · play on TV"), 0xFF3B82F6, v -> SeedrActivity.open(this)));
         board.put("zh_torrent", UiKit.tile(this, "download", "ZH Torrent", T.t("downloads · queue · play on TV"), 0xFF16A34A, v -> TorrentManagerActivity.open(this)));
+        board.put("tv_wallpaper", UiKit.tile(this, "image", T.t("TV wallpaper"), T.t("your photo on ZH Home"), 0xFF7C3AED, v -> TvWallpaperActivity.open(this, ip)));
         board.put("present", UiKit.tile(this, "presentation", T.t("Present"), T.t("PDF slides, clicker, laser"), 0xFF6366F1,
                             v -> startActivity(new Intent(this, PresentActivity.class).putExtra(PresentActivity.EXTRA_IP, ip))));
         board.put("dj_mixer", UiKit.tile(this, "disc-3", T.t("DJ mixer"), T.t("two decks, sync, EQ"), 0xFFF59E0B,

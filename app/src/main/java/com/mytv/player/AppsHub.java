@@ -62,7 +62,7 @@ public final class AppsHub {
         }
     }
 
-    private static Intent launchIntent(Context c, String pkg) {
+    static Intent launchIntent(Context c, String pkg) {
         PackageManager pm = c.getPackageManager();
         Intent i = null;
         if (Ui.isTv(c)) i = pm.getLeanbackLaunchIntentForPackage(pkg);

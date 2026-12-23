@@ -115,7 +115,8 @@ public class App extends Application {
         Push.init(this);                                         // instant broadcast notifications (if set up)
         LedUsbWatch.start(this);                                 // 📷 USB camera plugged in → notice it, LED camera starts
         TorrentPlaylist.init(this);                              // ⭐ saved torrents (also in backups)
-        TvHome.refresh(this);                                    // ZH Play row on the Android TV home screen
+        TvHome.refresh(this);
+        zhHomeSwitch();                                          // 🏠 ZH Home: on TVs only (phones never get asked "which home app")                                    // ZH Play row on the Android TV home screen
         if (Ui.isTv(this) || !Store.getBool("exited", false)) RemoteService.start(this);
         if (Ui.isTv(this) && !Store.getBool("exited", false)) LedSync.apply(this);   // 💡 LED strip sync, if switched on
         seedIptv();
@@ -170,5 +171,17 @@ public class App extends Application {
             public void onActivitySaveInstanceState(Activity a, Bundle b) { }
             public void onActivityDestroyed(Activity a) { }
         });
+    }
+
+    /** ZH Home is a TV home screen: its entry is switched on on TVs, and stays off on phones. */
+    private void zhHomeSwitch() {
+        try {
+            android.content.ComponentName cn = new android.content.ComponentName(this, ZhLauncherActivity.class);
+            int want = Ui.isTv(this) ? android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    : android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+            if (getPackageManager().getComponentEnabledSetting(cn) != want)
+                getPackageManager().setComponentEnabledSetting(cn, want, android.content.pm.PackageManager.DONT_KILL_APP);
+        } catch (Throwable ignored) {
+        }
     }
 }

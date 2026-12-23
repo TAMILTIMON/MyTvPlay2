@@ -73,6 +73,16 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="market" />
         </intent>
+        <!-- ZH Home: the TV's own home screens (Home button helper) and the settings tiles -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent><action android:name="android.settings.WIFI_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.BLUETOOTH_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.SOUND_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.DISPLAY_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.HOME_SETTINGS" /></intent>
         <!-- TV / phone settings screens for the permission shortcuts -->
         <intent>
             <action android:name="android.settings.ACCESSIBILITY_SETTINGS" />
@@ -131,6 +141,53 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 🏠 ZH Home: a calm TV home screen (clock, favourites, Continue watching, inputs, all apps).
+             HOME = can be the TV's home app; LEANBACK_LAUNCHER = a "ZH Home" tile in the TV's own apps row. -->
+        <activity
+            android:name=".ZhLauncherActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:label="ZH Home"
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true"
+            android:clearTaskOnLaunch="true"
+            android:excludeFromRecents="true"
+            android:resumeWhilePausing="true"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode|locale|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- ZH StandBy: clock faces (from ZH Home) and the TV's screensaver -->
+        <activity
+            android:name=".StandByActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+        <service
+            android:name=".ZhDream"
+            android:exported="true"
+            android:label="ZH StandBy"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+
+        <!-- 🖼 phone: set the TV's ZH Home wallpaper (photo, clock style, depth effect) -->
+        <activity
+            android:name=".TvWallpaperActivity"
+            android:exported="false" />
 
         <activity
             android:name=".FileBrowserActivity"
