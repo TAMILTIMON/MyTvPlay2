@@ -139,7 +139,7 @@ public final class Remote {
             }
             return needAccess();
         }
-        if (ours) return pressKey(keyCode(k));
+        if (ours) return pressOwn(ctx, k, acc);
         if (acc != null) return acc.key(k) ? null
                 : "This app doesn't accept accessibility keys. Turn on the ADB full remote (TV ⚙ Settings, or the 🔌 button)";
         return needAccess();
@@ -269,6 +269,87 @@ public final class Remote {
                 return f instanceof android.widget.EditText && TvAccess.isNumberType(((android.widget.EditText) f).getInputType());
             });
             return ok != null && ok;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * A key while ZH Play / ZH Home is on the screen. Some newer TVs (Google TV 14) refuse the app's own key
+     * injection, so if that fails it tries, in order: ADB (Full remote), the accessibility service, and finally
+     * handing the key straight to the screen in front (focus moves, OK clicks, Back goes back).
+     */
+    static String pressOwn(Context ctx, String k, TvAccess acc) {
+        final int code = keyCode(k);
+        String err = injectOwn(code);
+        if (err == null) return null;
+        if (AdbClient.enabled()) {
+            int kc = adbCode(k);
+            if (kc > 0 && (FastKeys.key(ctx, kc) || AdbClient.key(ctx, kc) == null)) return null;
+        }
+        if (acc != null) {
+            try {
+                if (acc.key(k)) return null;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (dispatchOwn(code)) return null;
+        return err;
+    }
+
+    /** The app's own key injection (Instrumentation): null = done, else why not. */
+    private static String injectOwn(final int code) {
+        if (code < 0) return "Unknown key";
+        try {
+            new Instrumentation().sendKeyDownUpSync(code);
+            return null;
+        } catch (Throwable t) {
+            final PlayerActivity p = player;
+            if (p != null) {
+                try {
+                    Boolean ok = call(() -> p.handleKey(code, 0));
+                    if (ok != null && ok) return null;
+                } catch (Exception ignored) {
+                }
+            }
+            return "The TV refused the key (" + t.getClass().getSimpleName() + ")";
+        }
+    }
+
+    /** Last resort: give the key to the activity in front, and do what Android would do if nobody used it. */
+    private static boolean dispatchOwn(final int code) {
+        final android.app.Activity a = App.top();
+        if (a == null || code < 0) return false;
+        try {
+            Boolean done = call(() -> {
+                if (code == KeyEvent.KEYCODE_BACK) {
+                    a.onBackPressed();
+                    return true;
+                }
+                long now = android.os.SystemClock.uptimeMillis();
+                KeyEvent dn = new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0);
+                KeyEvent up = new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0);
+                boolean used = a.dispatchKeyEvent(dn);
+                a.dispatchKeyEvent(up);
+                if (used) return true;
+                android.view.View f = a.getCurrentFocus();
+                int dir = code == KeyEvent.KEYCODE_DPAD_UP ? android.view.View.FOCUS_UP
+                        : code == KeyEvent.KEYCODE_DPAD_DOWN ? android.view.View.FOCUS_DOWN
+                        : code == KeyEvent.KEYCODE_DPAD_LEFT ? android.view.View.FOCUS_LEFT
+                        : code == KeyEvent.KEYCODE_DPAD_RIGHT ? android.view.View.FOCUS_RIGHT : 0;
+                if (dir != 0) {
+                    if (f == null) {
+                        android.view.View root = a.getWindow().getDecorView();
+                        android.view.View first = root.focusSearch(android.view.View.FOCUS_DOWN);
+                        return first != null && first.requestFocus();
+                    }
+                    android.view.View n = f.focusSearch(dir);
+                    return n != null && n.requestFocus(dir);
+                }
+                if ((code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) && f != null) return f.performClick();
+                return false;
+            });
+            return done != null && done;
         } catch (Exception e) {
             return false;
         }
