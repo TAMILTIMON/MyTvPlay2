@@ -347,6 +347,7 @@ public class ZhLauncherActivity extends Activity {
         heroImg = null;
         heroUp = false;
         heroUnderClock = false;
+        heroRoom = 2;
         clockS = 1f;
         clockTy = 0f;
         heroBar = null;
@@ -1952,7 +1953,7 @@ public class ZhLauncherActivity extends Activity {
         main.removeCallbacks(heroOff);
         if (heroBox == null) return;
         heroCard = k;
-        heroCompact(false);
+        heroCompact(heroUnderClock && heroRoom < 2);
         if (heroUnderClock && heroOk != null) heroOk.setVisibility(View.GONE);   // under the clock: keep it short
         String app = k.w != null ? "ZH PLAY" : String.valueOf(AppsHub.label(this, k.pkg)).toUpperCase(Locale.getDefault());
         boolean kid = ZhHomeExtras.kids();
@@ -1971,9 +1972,14 @@ public class ZhLauncherActivity extends Activity {
         } else ((View) heroFill.getParent()).setVisibility(View.GONE);
         long d = lite ? 0 : 260;
         heroTitle.setMaxLines(heroUnderClock ? 1 : 2);
-        heroBox.setTranslationY(0);
-        heroBox.animate().alpha(1f).setDuration(d).start();
-        heroBox.post(this::fitLayout);
+        if (heroUnderClock) {                              // straight to its place under the clock: no jump
+            heroBox.setTranslationY(clockRect().bottom + dp(6) - heroBox.getTop());
+            heroBox.animate().alpha(heroRoom == 0 ? 0f : 1f).setDuration(d).start();
+        } else {
+            heroBox.setTranslationY(0);
+            heroBox.animate().alpha(1f).setDuration(d).start();
+        }
+        heroBox.post(this::fitHero);
         if (!heroUnderClock) {                             // the big clock steps aside; the time shows small by Wi-Fi
             heroUp = true;
             updateClock();
@@ -1982,7 +1988,7 @@ public class ZhLauncherActivity extends Activity {
         if (heroImg != null && fgView != null) fgView.animate().alpha(0f).setDuration(d).start();   // the show's picture is in front now
         if (heroImg != null) {
             if (!k.poster.isEmpty()) {
-                heroImg.setImageDrawable(null);
+                // keep the last picture until the new one is ready (no flash of the wallpaper between cards)
                 ZhHomeExtras.poster(this, k.poster, Math.min(1280, getResources().getDisplayMetrics().widthPixels / 2 + 320), heroImg);
                 heroImg.animate().alpha(1f).setDuration(d).start();
             } else heroImg.animate().alpha(0f).setDuration(d).start();
@@ -2014,6 +2020,7 @@ public class ZhLauncherActivity extends Activity {
     }
 
     private View heroBar, heroOk;
+    private int heroRoom = 2;                             // under the clock: 2 full · 1 title only · 0 no words
     private float clockS = 1f, clockTy = 0f;              // how the clock is drawn after the fit (targets)
 
     /** Title only (no episode line / bar / hint) when there is little room. */
@@ -2076,7 +2083,6 @@ public class ZhLauncherActivity extends Activity {
         ck.setPivotX(c.centerX() - ck.getLeft());
         ck.setPivotY(0);
         float dockTop = dockView.getY() - dp(14);
-        if (heroUnderClock && heroCard != null && heroBox != null) dockTop -= heroBox.getHeight() + dp(6);   // room for the show's title
         float h = c.height(), top = c.top;
         // 1 · the music card: move it to the free side, else the clock goes under it
         if (npCard != null && npCard.getVisibility() == View.VISIBLE) {
@@ -2096,13 +2102,23 @@ public class ZhLauncherActivity extends Activity {
             android.graphics.RectF cc = new android.graphics.RectF(c.left, top, c.right, top + h);
             if (hit(nr, cc)) top = Math.max(top, nr.bottom + dp(6));
         }
-        // 3 · the bottom block: the clock gets smaller (down to half), then moves up
-        float s = Math.min(1f, (dockTop - top) / Math.max(1f, h));
+        // 3 · the bottom block: the clock gets smaller (down to half), then moves up.
+        //     With "title under the clock" a one-line title always has room (fixed — the same for every card,
+        //     so nothing grows or shrinks while moving between cards).
+        float reserve = heroUnderClock && kwAnchor != null ? dp(66) : 0;
+        float s = Math.min(1f, (dockTop - reserve - top) / Math.max(1f, h));
+        if (reserve > 0 && s < 0.6f) {                     // not below 60% for the title: then the title steps out instead
+            s = Math.min(Math.min(1f, (dockTop - top) / Math.max(1f, h)), 0.6f);
+        }
         if (s < 0.5f) {
             s = 0.5f;
             top = Math.max(dp(8), dockTop - h * s);
         }
         float ty = top - c.top;
+        if (heroUnderClock) {                              // room under the clock, decided once — same for every card
+            float room = dockTop + dp(2) - (top + h * s + dp(6));
+            heroRoom = room >= dp(96) ? 2 : room >= dp(60) ? 1 : 0;
+        }
         if (Math.abs(s - clockS) > 0.005f || Math.abs(ty - clockTy) > 0.5f) {
             clockS = s;
             clockTy = ty;
@@ -2133,14 +2149,7 @@ public class ZhLauncherActivity extends Activity {
         if (heroUnderClock && clockBox != null) {          // just under the clock (it moves with the layout settings)
             float want = clockRect().bottom + dp(6);               // the clock may be drawn smaller (fit)
             heroBox.setTranslationY(want - heroBox.getTop());
-            int[] a2 = new int[2], w2 = new int[2];
-            kwAnchor.getLocationInWindow(a2);
-            wallView.getLocationInWindow(w2);
-            float limit2 = a2[1] - w2[1] - dp(12);
-            if (want + heroBox.getHeight() > limit2) {
-                if (heroSub != null && heroSub.getVisibility() == View.VISIBLE) heroCompact(true);   // title only (re-fits on layout)
-                else heroBox.setAlpha(0f);                 // still no room: the cards show the title anyway
-            }
+            if (heroRoom == 0) heroBox.setAlpha(0f);       // no room: the cards show the title anyway
             return;
         }
         int[] a = new int[2], w = new int[2];
