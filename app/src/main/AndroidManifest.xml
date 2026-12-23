@@ -170,6 +170,21 @@
             </intent-filter>
         </activity>
 
+        <!-- ZH Home: remote's gear button when Google TV's home is switched off (enabled only by zh-home-ktc.bat) -->
+        <activity
+            android:name=".ZhSettingsKeyActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.APP_CALENDAR" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- ZH Home: screen off, sound on · the sleep timer -->
         <activity
             android:name=".ZhScreenOffActivity"
