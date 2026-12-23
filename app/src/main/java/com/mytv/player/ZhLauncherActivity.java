@@ -140,6 +140,7 @@ public class ZhLauncherActivity extends Activity {
         root.addView(scroll);
         wallView = new FrameLayout(this);
         root.addView(wallView, new FrameLayout.LayoutParams(-1, -1));
+        root.getViewTreeObserver().addOnGlobalFocusChangeListener((o, nw) -> carouselTo(nw));   // carousel rows
         wallView.addOnLayoutChangeListener((v, l0, t0, r0, b0, ol, ot, or, ob) -> v.post(this::fitLayout));
         setContentView(root);
         fromSetup(getIntent());
@@ -522,19 +523,24 @@ public class ZhLauncherActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setClipChildren(false);
         bar.setPadding(dp(12), dp(12), dp(12), dp(12));
-        bar.setBackground(Ui.card(this, 0x7012141C, 0x24FFFFFF, 22));
+        // the glass frame stays still; the apps slide inside it (carousel) when there are more than fit
+        HorizontalScrollView barScroll = new HorizontalScrollView(this);
+        barScroll.setHorizontalScrollBarEnabled(false);
+        barScroll.setClipChildren(false);
+        barScroll.setFillViewport(false);
+        barScroll.setBackground(GlassDialog.glass(this, 22, 0x7012141C));
+        barScroll.setClipToOutline(true);
+        barScroll.addView(bar);
         List<AppEntry> apps = apps(this);
         Map<String, AppEntry> byPkg = new LinkedHashMap<>();
         for (AppEntry a : apps) if (!byPkg.containsKey(a.pkg)) byPkg.put(a.pkg, a);
         int n = 0;
         float ts = ZhHomeExtras.pct(ZhHomeExtras.L_TILES), ks = ZhHomeExtras.pct(ZhHomeExtras.L_CARDS);
         int favCount = 0;
-        for (String pk : favs(byPkg)) if (byPkg.get(pk) != null && favCount < 7) favCount++;
-        // never wider than the screen: the bar shrinks to fit (the chosen size is kept for bigger screens)
+        for (String pk : favs(byPkg)) if (byPkg.get(pk) != null && favCount < MAX_DOCK) favCount++;
         float wdp = getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density;
         float hdp = getResources().getDisplayMetrics().heightPixels / getResources().getDisplayMetrics().density;
-        float barNeed = favCount * (117 * ts + 12) + 66 * ts + 24;
-        if (barNeed > wdp - 64) ts *= (wdp - 64) / barNeed;
+        // wider than the screen: the bar keeps the chosen size and slides (carousel) inside its frame
         // the bottom block never taller than ~62% of the screen: cards first, then the icons
         float dockNeed = (95 * ks + 26) + (66 * ts + 24) + 46 + 26 + ZhHomeExtras.off(ZhHomeExtras.L_DOCK_Y);
         if (dockNeed > hdp * 0.62f) {
@@ -548,7 +554,7 @@ public class ZhLauncherActivity extends Activity {
         for (String pk : favs(byPkg)) {
             AppEntry a = byPkg.get(pk);
             if (a == null) continue;
-            if (n >= 7) break;
+            if (n >= MAX_DOCK) break;
             n++;
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(tw), dp(th));
             lp.setMargins(n == 1 ? 0 : dp(12), 0, 0, 0);
@@ -563,7 +569,10 @@ public class ZhLauncherActivity extends Activity {
             kl.bottomMargin = dp(14);
             dock.addView(kw, kl);
         }
-        dock.addView(bar);
+        float barW = n * (tw + 12) + th + 24;
+        float maxW = wdp - 64;
+        dock.addView(barScroll, new LinearLayout.LayoutParams(barW > maxW ? dp(maxW) : -2, -2));
+        carousel(barScroll, true);
 
         // ---- small pills: continue · inputs · all apps · settings
         LinearLayout chips = new LinearLayout(this);
@@ -1531,6 +1540,7 @@ public class ZhLauncherActivity extends Activity {
         r.setClipChildren(false);
         hs.addView(r);
         column.addView(hs);
+        carousel(hs, false);
         return r;
     }
 
@@ -2196,6 +2206,40 @@ public class ZhLauncherActivity extends Activity {
 
     private boolean kwHasZh;                              // the Keep watching row already shows ZH Play's own
 
+    // ---------------------------------------------------------------- carousel rows (focused tile slides to its place)
+
+    static final int MAX_DOCK = 14;                       // favourites in the Theme 1 bar (slides when more than fit)
+    private final java.util.WeakHashMap<HorizontalScrollView, Boolean> carousels = new java.util.WeakHashMap<>();
+
+    /** centre: the focused tile slides to the middle (Theme 1 / Cinema / Kids); else to the left edge (All apps). */
+    private void carousel(HorizontalScrollView hs, boolean centre) {
+        hs.setSmoothScrollingEnabled(!lite);
+        carousels.put(hs, centre);
+    }
+
+    private void carouselTo(View n) {
+        if (n == null) return;
+        android.view.ViewParent p = n.getParent();
+        while (p instanceof View && !(p instanceof HorizontalScrollView && carousels.containsKey(p))) p = p.getParent();
+        if (!(p instanceof HorizontalScrollView)) return;
+        final HorizontalScrollView hs = (HorizontalScrollView) p;
+        Boolean centre = carousels.get(hs);
+        int x = 0;
+        View v = n;
+        while (v != hs) {
+            x += v.getLeft();
+            android.view.ViewParent pp = v.getParent();
+            if (!(pp instanceof View)) return;
+            v = (View) pp;
+            if (v != hs) x -= v.getScrollX();
+        }
+        final int target = Math.max(0, centre != null && centre ? x + n.getWidth() / 2 - hs.getWidth() / 2 : x - dp(40));
+        hs.post(() -> {
+            if (lite) hs.scrollTo(target, 0);
+            else hs.smoothScrollTo(target, 0);
+        });
+    }
+
     private void keep(View v) {
         keepViews.add(v);
     }
@@ -2243,6 +2287,7 @@ public class ZhLauncherActivity extends Activity {
             if (pill != null) c.setNextFocusUpId(pill.getId());
         }
         hs.addView(r);
+        carousel(hs, true);
         return hs;
     }
 
@@ -2673,6 +2718,7 @@ public class ZhLauncherActivity extends Activity {
         }
         hs.addView(ar);
         col.addView(hs);
+        carousel(hs, true);
         FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.START);
         cl.setMargins(dp(46), 0, 0, dp(30));
         wallView.addView(col, cl);
@@ -3023,6 +3069,38 @@ public class ZhLauncherActivity extends Activity {
         static void launched() {
             pendingAt = -1;
             failures = 0;
+            bootChecks = 0;
+        }
+
+        private static int bootChecks;
+
+        /**
+         * The accessibility service just started (TV restart, ZH Play update): if the TV's own home is on the
+         * screen, open ZH Home. Checked at 2, 5, 9, 15, 25 and 40 s, since Google TV's home can take a while.
+         */
+        static void atStart(final TvAccess s) {
+            if (!on()) return;
+            bootChecks = 6;
+            final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+            final long[] at = {2000, 5000, 9000, 15000, 25000, 40000};
+            for (final long t : at) {
+                h.postDelayed(() -> {
+                    if (bootChecks <= 0 || !on()) return;          // ZH Home already up (launched() stops the checks)
+                    bootChecks--;
+                    String p = s.frontPackage();
+                    if (p == null) return;
+                    boolean stock = false;
+                    for (String k : stockHomes(s)) if (k.startsWith(p + "/")) stock = true;
+                    if (!stock) return;
+                    lastOpen = 0;                                  // not a repeat: always allowed
+                    pendingAt = -1;
+                    try {
+                        s.startActivity(new Intent(s, ZhLauncherActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                    } catch (Throwable ignored) {
+                    }
+                }, t);
+            }
         }
 
         /** The TV's own home screens ("pkg/class"), not ours. */

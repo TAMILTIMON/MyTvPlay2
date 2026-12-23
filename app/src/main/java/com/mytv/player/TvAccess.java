@@ -20,6 +20,22 @@ public class TvAccess extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         inst = this;
+        // After a TV restart the TV's own home is usually up before this service starts, so its "window came up"
+        // was missed: look at what is on the screen a few times and bring ZH Home in (Home button helper on).
+        try {
+            ZhLauncherActivity.HomeHelper.atStart(this);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Package of the app on the screen now (null = can't tell). */
+    String frontPackage() {
+        try {
+            android.view.accessibility.AccessibilityNodeInfo r = getRootInActiveWindow();
+            if (r != null && r.getPackageName() != null) return r.getPackageName().toString();
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     @Override
