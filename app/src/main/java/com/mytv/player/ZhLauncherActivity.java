@@ -1050,7 +1050,7 @@ public class ZhLauncherActivity extends Activity {
         LinearLayout.LayoutParams sol = new LinearLayout.LayoutParams(dp(103), dp(64));
         sol.leftMargin = dp(10);
         r4.addView(so, sol);
-        View hp = ptile("headphones", T.t("Headphones"), null, false, v -> settings(Settings.ACTION_BLUETOOTH_SETTINGS));
+        View hp = ptile("headphones", T.t("Audio"), "Bluetooth", false, v -> settings(Settings.ACTION_BLUETOOTH_SETTINGS));
         LinearLayout.LayoutParams hpl = new LinearLayout.LayoutParams(dp(104), dp(64));
         hpl.leftMargin = dp(10);
         r4.addView(hp, hpl);
