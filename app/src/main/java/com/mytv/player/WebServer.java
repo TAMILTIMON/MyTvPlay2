@@ -690,9 +690,11 @@ public class WebServer extends NanoHTTPD {
                     }
                     if (p.containsKey("face")) Store.putInt(StandByView.K_FACE, Math.max(0, Math.min(StandByView.FACES.length - 1, parseIntSafe(val(p, "face")))));
                     if ("0".equals(val(p, "depth")) || "false".equals(val(p, "depth"))) ZhLauncherActivity.Wall.dropFg(ctx);   // no depth: old person layer goes
+                    String xm = ZhHomeExtras.apply(ctx, p);          // ✨ Home extras switches from the phone
                     ZhLauncherActivity.Wall.changed();
                     JSONObject o = ZhLauncherActivity.Wall.info(ctx);
-                    o.put("ok", true).put("msg", "ZH Home updated");
+                    ZhHomeExtras.info(o);
+                    o.put("ok", true).put("msg", xm != null ? xm : "ZH Home updated");
                     return json(o.toString());
                 }
 

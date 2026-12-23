@@ -35,6 +35,7 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -318,9 +319,154 @@ public class TvWallpaperActivity extends Activity {
         remove.setOnClickListener(v -> removeFromTv());
         col.addView(remove);
 
+        // ---- ✨ Home extras (changed on the TV at once)
+        TextView xh = Ui.text(this, 13, Ui.DIM, true);
+        xh.setText(T.t("HOME EXTRAS — change at once on the TV"));
+        xh.setPadding(dp(4), dp(22), 0, dp(8));
+        col.addView(xh);
+        extrasBox = new LinearLayout(this);
+        extrasBox.setOrientation(LinearLayout.VERTICAL);
+        extrasBox.setBackground(Ui.card(this, Ui.CARD, 0, 16));
+        col.addView(extrasBox);
+
         drawOptions();
+        drawExtras();
         applyLook();
         loadFromTv();
+    }
+
+    // ---------------------------------------------------------------- ✨ Home extras
+
+    private LinearLayout extrasBox;
+    private boolean xKw = true, xNp = true, xTint = true, xKids;
+    private String xLite = "auto", xStart = "apps", xClick = "tv", xSleep = "";
+    private int xIdle = 5;
+
+    private void drawExtras() {
+        extrasBox.removeAllViews();
+        extrasBox.addView(chipRow(T.t("Keep watching"), T.t("Shows from Netflix, Prime, YouTube… and ZH Play"),
+                new String[]{T.t("On"), T.t("Off")}, xKw ? 0 : 1, i -> {
+                    xKw = i == 0;
+                    sendX("x_kw", xKw ? "1" : "0");
+                }));
+        extrasBox.addView(chipRow(T.t("Now playing"), T.t("The song playing behind the home, with play / pause"),
+                new String[]{T.t("On"), T.t("Off")}, xNp ? 0 : 1, i -> {
+                    xNp = i == 0;
+                    sendX("x_np", xNp ? "1" : "0");
+                }));
+        String[] lv = {"auto", "on", "off"};
+        extrasBox.addView(chipRow(T.t("Light mode"), T.t("Auto: on by itself for small or slow TVs (no glow, no zoom, less memory)"),
+                new String[]{T.t("Auto"), T.t("On"), T.t("Off")}, Arrays.asList(lv).indexOf(xLite), i -> {
+                    xLite = lv[i];
+                    sendX("x_lite", xLite);
+                }));
+        extrasBox.addView(chipRow(T.t("Day & night colours"), T.t("Follow the sun and the weather"),
+                new String[]{T.t("On"), T.t("Off")}, xTint ? 0 : 1, i -> {
+                    xTint = i == 0;
+                    sendX("x_tint", xTint ? "1" : "0");
+                }));
+        final int[] iv = {0, 2, 5, 10, 20};
+        int ii = 2;
+        for (int k = 0; k < iv.length; k++) if (iv[k] == xIdle) ii = k;
+        extrasBox.addView(chipRow(T.t("Fade when idle"), T.t("Only the photo and clock stay — kind to OLED"),
+                new String[]{T.t("Never"), "2 " + T.t("min"), "5 " + T.t("min"), "10 " + T.t("min"), "20 " + T.t("min")}, ii, i -> {
+                    xIdle = iv[i];
+                    sendX("x_idle", String.valueOf(xIdle));
+                }));
+        String[] sv = {"apps", "watch", "top"};
+        extrasBox.addView(chipRow(T.t("Home starts on"), null,
+                new String[]{T.t("Apps"), T.t("Keep watching"), T.t("Top")}, Arrays.asList(sv).indexOf(xStart), i -> {
+                    xStart = sv[i];
+                    sendX("x_start", xStart);
+                }));
+        String[] cv = {"tv", "soft", "none"};
+        extrasBox.addView(chipRow(T.t("Click sound"), null,
+                new String[]{T.t("TV's own"), T.t("Soft tap"), T.t("None")}, Arrays.asList(cv).indexOf(xClick), i -> {
+                    xClick = cv[i];
+                    sendX("x_click", xClick);
+                }));
+        final int[] sm = {0, 15, 30, 60, 90};
+        extrasBox.addView(chipRow(T.t("Sleep timer") + (xSleep.isEmpty() ? "" : " · " + xSleep + " " + T.t("left")),
+                T.t("The TV pauses and sleeps"),
+                new String[]{T.t("Off"), "15", "30", "60", "90"}, -1, i -> {
+                    xSleep = sm[i] == 0 ? "" : sm[i] + " " + T.t("min");
+                    sendX("x_sleep", String.valueOf(sm[i]));
+                }));
+        if (xKids) {
+            View k = optRow("🧒 " + T.t("Kids mode is on"), T.t("Set up on the TV: ZH Home setup → Kids mode"),
+                    Ui.button(this, T.t("Turn off"), false));
+            ((LinearLayout) k).getChildAt(1).setOnClickListener(v -> kidsOff());
+            extrasBox.addView(k);
+        }
+    }
+
+    private interface Pick {
+        void at(int i);
+    }
+
+    private View chipRow(String label, String sub, String[] names, int sel, final Pick pick) {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setPadding(dp(16), dp(10), dp(12), dp(10));
+        TextView a = Ui.text(this, 15, Ui.TEXT, false);
+        a.setText(label);
+        b.addView(a);
+        if (sub != null) {
+            TextView s2 = Ui.text(this, 12, Ui.DIM, false);
+            s2.setText(sub);
+            b.addView(s2);
+        }
+        LinearLayout r = new LinearLayout(this);
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(r);
+        for (int i = 0; i < names.length; i++) {
+            final int k = i;
+            r.addView(chip(names[i], i == sel, v -> {
+                pick.at(k);
+                drawExtras();
+            }));
+        }
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-1, -2);
+        hl.topMargin = dp(8);
+        b.addView(hs, hl);
+        return b;
+    }
+
+    private void sendX(final String key, final String val) {
+        if (ip == null || ip.isEmpty()) {
+            toast(T.t("Connect to your TV first (ZH Remote)"));
+            return;
+        }
+        new Thread(() -> {
+            String m;
+            try {
+                Map<String, String> p = new HashMap<>();
+                p.put(key, val);
+                JSONObject o = TvClient.post(ip, "/wallcfg", p);
+                m = o.has("x_kw") ? T.t("Done on the TV") : T.t("Update ZH Play on the TV to use Home extras");
+                if (o.has("msg") && !"ZH Home updated".equals(o.optString("msg"))) m = T.t(o.optString("msg"));
+            } catch (TvClient.AuthNeeded e) {
+                m = T.t("Pair this phone with the TV first: ZH Remote → enter the PIN shown on the TV");
+            } catch (Throwable e) {
+                m = T.t("Couldn't reach the TV");
+            }
+            final String mm = m;
+            main.post(() -> status.setText(mm));
+        }).start();
+    }
+
+    private void kidsOff() {
+        final android.widget.EditText pin = new android.widget.EditText(this);
+        pin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin.setHint(T.t("Parent PIN"));
+        pin.setTextColor(Ui.TEXT);
+        new UiDialog(this).setTitle(T.t("Turn kids mode off")).setView(pin)
+                .setPositiveButton(T.t("Turn off"), (d, w) -> {
+                    xKids = false;
+                    sendX("x_kids_off", pin.getText().toString().trim());
+                    main.postDelayed(this::loadFromTv, 900);
+                }).setNegativeButton(T.t("Cancel"), null).show();
     }
 
     private View optRow(String label, String sub, View control) {
@@ -738,6 +884,18 @@ public class TvWallpaperActivity extends Activity {
                     theme = o.optString("layout", theme);
                     face = o.optInt("face", face);
                     if (!o.optString("city").isEmpty()) city = o.optString("city");
+                    if (o.has("x_kw")) {
+                        xKw = o.optBoolean("x_kw", true);
+                        xNp = o.optBoolean("x_np", true);
+                        xTint = o.optBoolean("x_tint", true);
+                        xKids = o.optBoolean("x_kids", false);
+                        xLite = o.optString("x_lite", "auto");
+                        xStart = o.optString("x_start", "apps");
+                        xClick = o.optString("x_click", "tv");
+                        xIdle = o.optInt("x_idle", 5);
+                        xSleep = o.optString("x_sleep", "");
+                        drawExtras();
+                    }
                     depthSw.setChecked(depth);
                     dimBar.setProgress(dim);
                     drawOptions();

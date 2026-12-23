@@ -49,6 +49,8 @@
     <!-- Android TV home screen: ZH Play's "Continue watching" / live cards -->
     <uses-permission android:name="com.android.providers.tv.permission.READ_EPG_DATA" />
     <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
+    <!-- ZH Home "Keep watching": reads Android's Watch Next list (what each app says you are part way through). Read only -->
+    <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
     <!-- browser downloads into Downloads/ZH Play on Android 9 and older -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
@@ -61,6 +63,7 @@
 
     <!-- Needed on Android 11+ to see and open other apps (Netflix, JioHotstar, Spotify, SonyLIV…) -->
     <queries>
+        <provider android:authorities="android.media.tv" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -166,6 +169,17 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- ZH Home: screen off, sound on · the sleep timer -->
+        <activity
+            android:name=".ZhScreenOffActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+        <receiver
+            android:name=".ZhSleepReceiver"
+            android:exported="false" />
 
         <!-- ZH StandBy: clock faces (from ZH Home) and the TV's screensaver -->
         <activity
