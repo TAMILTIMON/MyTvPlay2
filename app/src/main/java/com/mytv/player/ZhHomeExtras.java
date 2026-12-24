@@ -262,6 +262,7 @@ final class ZhHomeExtras {
                     k.dur = w.len;
                     k.at = w.when;
                     k.sub = "ZH Play · " + Math.max(0, w.len - w.pos) / 60000 + " " + T.t("min left");
+                    k.poster = Thumbs.uri(c, w.u);                // the frame where you stopped ("" → the app's banner)
                     out.add(k);
                     if (out.size() >= max) break;
                 }

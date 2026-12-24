@@ -952,17 +952,33 @@ public class TvWallpaperActivity extends Activity {
         return out;
     }
 
-    /** The person cut out of the TV picture (null: nobody found / no AI). Background thread. */
+    /**
+     * The person cut out of the TV picture (null: nobody found / no AI). Background thread.
+     * The AI runs on a ≤960-wide copy; DepthMatte then snaps its rough mask to the photo's real edges at full
+     * size and gives the rim the person's own colours (no halo of the old background over the clock).
+     */
     private static Bitmap personLayer(Bitmap pic) {
-        int[] a = StickerCut.aiMask(pic);
-        if (a == null) return null;
-        a = StickerCut.soften(a, pic.getWidth(), pic.getHeight());
         int w = pic.getWidth(), h = pic.getHeight();
+        int lw = Math.min(w, 960), lh = Math.max(1, Math.round(h * (float) lw / w));
+        Bitmap low = lw == w ? pic : Bitmap.createScaledBitmap(pic, lw, lh, true);
+        float[] conf = StickerCut.aiConfidence(low);
+        if (conf == null) return null;
+        int[] lpx = new int[lw * lh];
+        low.getPixels(lpx, 0, lw, 0, 0, lw, lh);
         int[] px = new int[w * h];
         pic.getPixels(px, 0, w, 0, 0, w, h);
-        for (int i = 0; i < px.length; i++) px[i] = (px[i] & 0x00FFFFFF) | (a[i] << 24);
+        int[] cut;
+        try {
+            cut = DepthMatte.cutout(conf, lpx, lw, lh, px, w, h);
+        } catch (OutOfMemoryError oom) {                          // very old phone: the simple soft edge
+            int[] a = StickerCut.aiMask(pic);
+            if (a == null) return null;
+            a = StickerCut.soften(a, w, h);
+            for (int i = 0; i < px.length; i++) px[i] = (px[i] & 0x00FFFFFF) | (a[i] << 24);
+            cut = px;
+        }
         Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        out.setPixels(px, 0, w, 0, 0, w, h);
+        out.setPixels(cut, 0, w, 0, 0, w, h);
         return out;
     }
 
@@ -1012,8 +1028,8 @@ public class TvWallpaperActivity extends Activity {
                     if (!r.optBoolean("ok", true) && r.has("error")) throw new Exception(r.optString("error"));
                 }
                 if (depth && src != null) {
-                    Bitmap small = render(1280, 720);
-                    Bitmap fg = personLayer(small);
+                    Bitmap full = render(1920, 1080);             // same size as the picture: edges line up exactly
+                    Bitmap fg = personLayer(full);
                     if (fg != null) {
                         ByteArrayOutputStream png = new ByteArrayOutputStream();
                         fg.compress(Bitmap.CompressFormat.PNG, 100, png);

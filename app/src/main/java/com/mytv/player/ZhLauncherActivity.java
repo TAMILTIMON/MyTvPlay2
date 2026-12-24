@@ -1684,6 +1684,16 @@ public class ZhLauncherActivity extends Activity {
         });
         f.setTag("cw:" + w.u);
         f.removeAllViews();
+        String pic = Thumbs.uri(this, w.u);                // the frame where you stopped
+        if (!pic.isEmpty()) {
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            f.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+            ZhHomeExtras.poster(this, pic, dp(240), iv);
+            View sc = new View(this);
+            sc.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6000000, 0x00000000}));
+            f.addView(sc, new FrameLayout.LayoutParams(-1, -1));
+        }
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setGravity(Gravity.BOTTOM);

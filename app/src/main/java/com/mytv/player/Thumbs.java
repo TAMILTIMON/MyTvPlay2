@@ -32,6 +32,52 @@ public final class Thumbs {
         return new File(new File(c.getFilesDir(), "thumbs"), k.replaceAll("[^0-9a-f]", "") + ".jpg");
     }
 
+    /** The picture as a file:// link for ZH Home ("" when there is none). ?v= makes a new picture show at once. */
+    public static String uri(Context c, String url) {
+        try {
+            File f = file(c, url);
+            if (!f.exists() || f.length() < 64) return "";
+            return android.net.Uri.fromFile(f).toString() + "?v=" + f.lastModified();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /**
+     * The frame on the screen when you leave the player (any video, torrents too: taken from the screen, not by
+     * opening the file again). Skips black frames (protected video / not drawn yet).
+     */
+    public static void save(final Context ctx, final String url, final Bitmap b) {
+        if (b == null || url == null) return;
+        final Context c = ctx.getApplicationContext();
+        EX.execute(new Runnable() {
+            public void run() {
+                try {
+                    long sum = 0;
+                    int n = 0, w = b.getWidth(), h = b.getHeight();
+                    for (int y = h / 10; y < h; y += Math.max(1, h / 12))
+                        for (int x = w / 10; x < w; x += Math.max(1, w / 16)) {
+                            int p = b.getPixel(x, y);
+                            sum += ((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255);
+                            n++;
+                        }
+                    if (n == 0 || sum / (3 * n) < 8) return;                  // black: keep the old picture
+                    File out = file(c, url), part = new File(out.getPath() + ".part");
+                    try (FileOutputStream o = new FileOutputStream(part)) {
+                        b.compress(Bitmap.CompressFormat.JPEG, 82, o);
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    out.delete();
+                    //noinspection ResultOfMethodCallIgnored
+                    part.renameTo(out);
+                } catch (Throwable ignored) {
+                } finally {
+                    b.recycle();
+                }
+            }
+        });
+    }
+
     public static void request(final Context ctx, final String url, final long posMs) {
         final Context c = ctx.getApplicationContext();
         if (url.contains("/torrent/") || url.contains("/local/") || url.startsWith("content:")) return;
@@ -50,7 +96,7 @@ public final class Thumbs {
                     }
                     Bitmap b = r.getFrameAtTime(Math.max(0, posMs) * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
                     if (b == null) return;
-                    int w = 320, h = Math.max(1, b.getHeight() * w / Math.max(1, b.getWidth()));
+                    int w = 640, h = Math.max(1, b.getHeight() * w / Math.max(1, b.getWidth()));
                     Bitmap s = Bitmap.createScaledBitmap(b, w, h, true);
                     try (FileOutputStream o = new FileOutputStream(out)) {
                         s.compress(Bitmap.CompressFormat.JPEG, 80, o);

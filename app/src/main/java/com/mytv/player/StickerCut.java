@@ -26,6 +26,54 @@ final class StickerCut {
 
     // ================================================================== AI cut-out (ML Kit)
 
+    /**
+     * The AI's raw person confidence (0..1, one per pixel of src), or null when the AI isn't available / found
+     * nobody. For the depth effect, which cleans the edges itself (DepthMatte). Background thread.
+     */
+    static float[] aiConfidence(Bitmap src) {
+        com.google.mlkit.vision.segmentation.Segmenter seg = null;
+        try {
+            seg = com.google.mlkit.vision.segmentation.Segmentation.getClient(
+                    new com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions.Builder()
+                            .setDetectorMode(com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
+                            .build());
+            com.google.mlkit.vision.segmentation.SegmentationMask m = com.google.android.gms.tasks.Tasks.await(
+                    seg.process(com.google.mlkit.vision.common.InputImage.fromBitmap(src, 0)), 25, java.util.concurrent.TimeUnit.SECONDS);
+            if (m == null) return null;
+            int mw = m.getWidth(), mh = m.getHeight();
+            java.nio.FloatBuffer conf = m.getBuffer().order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+            float[] f = new float[mw * mh];
+            conf.get(f);
+            int sw = src.getWidth(), sh = src.getHeight();
+            if (mw != sw || mh != sh) {                                // bilinear, not blocky
+                float[] o = new float[sw * sh];
+                for (int y = 0; y < sh; y++) {
+                    float fy = Math.max(0, Math.min(mh - 1.001f, (y + 0.5f) * mh / sh - 0.5f));
+                    int y0 = (int) fy;
+                    float ty = fy - y0;
+                    for (int x = 0; x < sw; x++) {
+                        float fx = Math.max(0, Math.min(mw - 1.001f, (x + 0.5f) * mw / sw - 0.5f));
+                        int x0 = (int) fx, i = y0 * mw + x0;
+                        float tx = fx - x0;
+                        int x1 = Math.min(mw - 1, x0 + 1), i1 = y0 * mw + x1, j = Math.min(mh - 1, y0 + 1) * mw;
+                        o[y * sw + x] = (f[i] * (1 - tx) + f[i1] * tx) * (1 - ty) + (f[j + x0] * (1 - tx) + f[j + x1] * tx) * ty;
+                    }
+                }
+                f = o;
+            }
+            double s = 0;
+            for (float v : f) s += v > 0.5f ? 1 : 0;
+            return s / f.length < 0.02 ? null : f;                   // found nobody
+        } catch (Throwable unavailable) {
+            return null;
+        } finally {
+            if (seg != null) try {
+                seg.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     /** The person's mask, or null when the AI isn't available / found nobody. Runs on a background thread. */
     static int[] aiMask(Bitmap src) {
         com.google.mlkit.vision.segmentation.Segmenter seg = null;

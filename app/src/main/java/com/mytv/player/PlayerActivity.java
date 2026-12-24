@@ -257,8 +257,35 @@ public class PlayerActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        grabResumeThumb();                                       // the picture for Continue watching on ZH Home
         super.onPause();
         CrashLog.alive("player", false);
+    }
+
+    /** The frame on screen now → Continue watching picture (torrents too; nothing re-opens the video). */
+    private void grabResumeThumb() {
+        try {
+            final Store.Item it = current();
+            if (mp == null || it == null || ended || audioOnly || !viewsAttached) return;
+            long pos = mp.getTime(), len = mp.getLength();
+            if (len <= 60000 || pos <= 5000 || pos > len - Math.max(15000, len / 50)) return;
+            final String url = it.u;
+            final android.content.Context app = getApplicationContext();
+            android.view.TextureView tv = findTexture(videoLayout);
+            if (tv != null && tv.isAvailable()) {
+                Thumbs.save(app, url, tv.getBitmap(640, 360));
+                return;
+            }
+            android.view.SurfaceView sv = findSurface(videoLayout);
+            if (android.os.Build.VERSION.SDK_INT >= 24 && sv != null && sv.getHolder().getSurface().isValid()) {
+                final android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(640, 360, android.graphics.Bitmap.Config.ARGB_8888);
+                android.view.PixelCopy.request(sv, bm, res -> {
+                    if (res == android.view.PixelCopy.SUCCESS) Thumbs.save(app, url, bm);
+                    else bm.recycle();
+                }, handler);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
