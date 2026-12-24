@@ -520,6 +520,8 @@ public class NativeRemoteActivity extends AppCompatActivity {
         resumed = true;
         main.removeCallbacks(tick);
         main.post(tick);
+        // back from the full-screen touch view: the small live picture starts again
+        if (sheetOpen && sheetView == screenPage && liveView != null && !liveView.showing && !screenFallback) startScreenLive();
     }
 
     @Override
@@ -1594,10 +1596,22 @@ public class NativeRemoteActivity extends AppCompatActivity {
         box.addView(liveView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         box.addView(screenImg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         screenImg.setVisibility(View.GONE);
+        // 👆 touch the picture = touch the TV (tap / hold / drag); full screen sideways for precise touches
+        LiveTouchActivity.Mapper.attach(liveView.picture(), box, () -> ip, null, () -> main.postDelayed(this::screenTick, 350));
+        LiveTouchActivity.Mapper.attach(screenImg, box, () -> ip, LiveTouchActivity.Mapper.fitCenter(screenImg),
+                () -> main.postDelayed(this::screenTick, 350));
+        ImageView full = UiKit.roundButton(this, "maximize", 34, false, v -> {
+            if (liveView != null) liveView.stop();
+            LiveTouchActivity.open(this, ip);
+        });
+        full.setAlpha(0.85f);
+        FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP | Gravity.END);
+        fl.topMargin = fl.rightMargin = dp(8);
+        box.addView(full, fl);
         p.addView(box, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, w * 9 / 16));
         screenInfo = Ui.text(this, 12, Ui.DIM, false);
         screenInfo.setPadding(dp(4), dp(6), 0, dp(6));
-        screenInfo.setText(T.t("Live picture of the TV. Netflix / Prime may show black (protected)."));
+        screenInfo.setText(T.t("Live picture of the TV — tap it to touch the TV. Netflix / Prime may show black (protected)."));
         p.addView(screenInfo);
         UiKit.TouchPad tp = new UiKit.TouchPad(this, k -> {
             key(k);
@@ -1615,6 +1629,10 @@ public class NativeRemoteActivity extends AppCompatActivity {
 
     private void openScreen() {
         openSheet(screenPage, T.t("Live TV screen"), "monitor-play");
+        startScreenLive();
+    }
+
+    private void startScreenLive() {
         screenFallback = false;
         screenImg.setVisibility(View.GONE);
         liveView.setVisibility(View.VISIBLE);

@@ -89,6 +89,22 @@ public class TvAccess extends AccessibilityService {
         return inst != null;
     }
 
+    /** A finger on the TV screen (tap / hold / drag), from the phone's live picture. Android 7+. */
+    boolean touch(float x1, float y1, float x2, float y2, int ms) {
+        if (Build.VERSION.SDK_INT < 24) return false;
+        try {
+            android.graphics.Path p = new android.graphics.Path();
+            p.moveTo(x1, y1);
+            if (Math.abs(x2 - x1) > 2 || Math.abs(y2 - y1) > 2) p.lineTo(x2, y2);
+            android.accessibilityservice.GestureDescription g = new android.accessibilityservice.GestureDescription.Builder()
+                    .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Math.max(1, ms)))
+                    .build();
+            return dispatchGesture(g, null, null);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     /** Returns true when handled. */
     public boolean key(String k) {
         switch (k) {

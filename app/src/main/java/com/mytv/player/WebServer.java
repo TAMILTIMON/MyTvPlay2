@@ -566,6 +566,12 @@ public class WebServer extends NanoHTTPD {
                     return json(o.toString());
                 }
 
+                case "/touch": {                                      // 👆 tap / hold / drag on the TV from the phone's live picture
+                    String why = TvTouch.run(ctx, val(p, "a"), parseFloatOr(val(p, "x"), 0.5f), parseFloatOr(val(p, "y"), 0.5f),
+                            parseFloatOr(val(p, "x2"), -1f), parseFloatOr(val(p, "y2"), -1f), parseIntOr(val(p, "ms"), 300));
+                    return why == null ? json("{\"ok\":true}") : fail(why);
+                }
+
                 case "/livestop":
                     LiveAdbStreamer.stop();
                     if (CastScreenService.running) CastScreenService.stop(ctx);
@@ -1263,6 +1269,14 @@ public class WebServer extends NanoHTTPD {
     private static int parseIntOr(String v, int d) {
         try {
             return Integer.parseInt(v);
+        } catch (Exception e) {
+            return d;
+        }
+    }
+
+    private static float parseFloatOr(String v, float d) {
+        try {
+            return Float.parseFloat(v);
         } catch (Exception e) {
             return d;
         }

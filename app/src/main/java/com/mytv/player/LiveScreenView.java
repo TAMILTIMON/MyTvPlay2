@@ -70,6 +70,11 @@ public class LiveScreenView extends FrameLayout implements SurfaceHolder.Callbac
         surface = null;
     }
 
+    /** The view showing the TV picture (sized to the TV's shape) — for touching the TV through it. */
+    public android.view.View picture() {
+        return view;
+    }
+
     /** Asks the TV to stream its screen here. */
     public void start(final String ip, Fail fail) {
         stop();
