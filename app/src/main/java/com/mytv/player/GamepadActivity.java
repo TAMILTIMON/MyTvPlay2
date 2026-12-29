@@ -75,8 +75,17 @@ public class GamepadActivity extends Activity implements SensorEventListener {
     private SensorManager sm;
     private boolean tilt, vib, editing;
     private float tiltZero, tiltX;
-    private int slot;
+    private int slot, theme;
     private Vibrator vibrator;
+    private TextView styleChip, dpadChip;
+    private LinearLayout topBar;
+    /** D-pad as a round glide pad (thumb slides around, like a stick) instead of the 4-arrow cross. Per layout. */
+    private boolean dpadCircle;
+    /** Key looks: Vivid (coloured), Neon (glowing outline), Solid (filled), Glass (the old grey). */
+    static final String[] THEMES = {"Vivid", "Neon", "Solid", "Glass"};
+    /** 0 = each key's own colour. */
+    static final int[] SWATCHES = {0, 0xFF8B5CF6, 0xFF3B82F6, 0xFF06B6D4, 0xFF22C55E, 0xFFEAB308, 0xFFF97316,
+            0xFFEF4444, 0xFFEC4899, 0xFFFFFFFF};
 
     @Override
     protected void onCreate(Bundle b) {
@@ -86,6 +95,7 @@ public class GamepadActivity extends Activity implements SensorEventListener {
         tilt = false;
         vib = prefs.getBoolean("vib", true);
         slot = prefs.getInt("slot", 1);
+        theme = Math.max(0, Math.min(THEMES.length - 1, prefs.getInt("theme", 0)));
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         immersive();
@@ -97,7 +107,7 @@ public class GamepadActivity extends Activity implements SensorEventListener {
         root.addView(pad, new FrameLayout.LayoutParams(-1, -1));
 
         // top bar: ✕ · layout · edit · tilt · vibration · status
-        LinearLayout bar = new LinearLayout(this);
+        LinearLayout bar = topBar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(6), dp(4), dp(10), dp(4));
         GradientDrawable bg = new GradientDrawable();
@@ -139,7 +149,8 @@ public class GamepadActivity extends Activity implements SensorEventListener {
 
         // edit bar: − size + · reset · done
         editBar = new LinearLayout(this);
-        editBar.setGravity(Gravity.CENTER_VERTICAL);
+        editBar.setOrientation(LinearLayout.VERTICAL);
+        editBar.setGravity(Gravity.CENTER_HORIZONTAL);
         editBar.setPadding(dp(8), dp(4), dp(8), dp(4));
         GradientDrawable eb = new GradientDrawable();
         eb.setColor(0xCC111827);
@@ -149,11 +160,50 @@ public class GamepadActivity extends Activity implements SensorEventListener {
         TextView hint = Ui.text(this, 12, Color.WHITE, false);
         hint.setText(T.t("Drag a control · then size it"));
         hint.setPadding(dp(6), 0, dp(8), 0);
-        editBar.addView(hint);
-        editBar.addView(small("chevron-down", v -> pad.resizeSelected(0.88f)));
-        editBar.addView(small("chevron-up", v -> pad.resizeSelected(1.14f)));
-        editBar.addView(chip(T.t("Reset"), v -> pad.reset()));
-        editBar.addView(chip(T.t("Done"), v -> setEditing(false)));
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setGravity(Gravity.CENTER_VERTICAL);
+        row1.addView(hint);
+        row1.addView(small("chevron-down", v -> pad.resizeSelected(0.88f)));
+        row1.addView(small("chevron-up", v -> pad.resizeSelected(1.14f)));
+        row1.addView(chip(T.t("Reset"), v -> pad.reset()));
+        row1.addView(chip(T.t("Done"), v -> setEditing(false)));
+        editBar.addView(row1);
+        // colours: a tapped control, or every key when none is picked · and the look of all keys
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setGravity(Gravity.CENTER_VERTICAL);
+        row2.setPadding(0, dp(4), 0, 0);
+        styleChip = chip("", v -> {
+            theme = (theme + 1) % THEMES.length;
+            prefs.edit().putInt("theme", theme).apply();
+            styleChip.setText(T.t("Look") + ": " + T.t(THEMES[theme]));
+            pad.invalidate();
+        });
+        styleChip.setText(T.t("Look") + ": " + T.t(THEMES[theme]));
+        row2.addView(styleChip);
+        dpadChip = chip("", v -> {
+            dpadCircle = !dpadCircle;
+            prefs.edit().putBoolean("dpad_circle_" + slot, dpadCircle).apply();
+            dpadText();
+            pad.invalidate();
+        });
+        dpadText();
+        row2.addView(dpadChip);
+        for (final int col : SWATCHES) {
+            View sw = new View(this);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            if (col == 0) {                                       // "default colours"
+                g.setColors(new int[]{0xFF22C55E, 0xFF3B82F6, 0xFFEAB308, 0xFFEF4444});
+                g.setGradientType(GradientDrawable.SWEEP_GRADIENT);
+            } else g.setColor(col);
+            g.setStroke(dp(2), 0xAAFFFFFF);
+            sw.setBackground(g);
+            sw.setOnClickListener(v -> pad.colourSelected(col));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(28), dp(28));
+            lp.leftMargin = dp(7);
+            row2.addView(sw, lp);
+        }
+        editBar.addView(row2);
         editBar.setVisibility(View.GONE);
         FrameLayout.LayoutParams el = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         el.bottomMargin = dp(10);
@@ -201,10 +251,28 @@ public class GamepadActivity extends Activity implements SensorEventListener {
         return v;
     }
 
+    /** The edit bar keeps out of the way: at the top while you move something in the lower half, else at the bottom. */
+    void placeEditBar(boolean top) {
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) editBar.getLayoutParams();
+        if (lp == null) return;
+        int g = (top ? Gravity.TOP : Gravity.BOTTOM) | Gravity.CENTER_HORIZONTAL;
+        if (lp.gravity == g) return;
+        lp.gravity = g;
+        lp.topMargin = top ? dp(6) : 0;
+        lp.bottomMargin = top ? 0 : dp(10);
+        editBar.setLayoutParams(lp);
+    }
+
+    private void dpadText() {
+        if (dpadChip != null) dpadChip.setText(T.t("D-pad") + ": " + T.t(dpadCircle ? "Circle" : "Cross"));
+    }
+
     private void setEditing(boolean on) {
         editing = on;
         pad.releaseAll();
         editBar.setVisibility(on ? View.VISIBLE : View.GONE);
+        topBar.setVisibility(on ? View.GONE : View.VISIBLE);
+        placeEditBar(false);
         if (!on) pad.save();
         pad.invalidate();
     }
@@ -402,6 +470,7 @@ public class GamepadActivity extends Activity implements SensorEventListener {
         static final int STICK = 0, DPAD = 1, ABXY = 2, BUTTON = 3, TRIGGER = 4;
         final String id, label;
         final int kind, bit;
+        int colour;                             // 0 = default for its kind
         final float dx, dy, ds;                 // defaults
         float x, y, s;
 
@@ -426,7 +495,7 @@ public class GamepadActivity extends Activity implements SensorEventListener {
                 new Ctl("lb", Ctl.BUTTON, B_LB, "LB", 0.20f, 0.11f, 0.15f),
                 new Ctl("rb", Ctl.BUTTON, B_RB, "RB", 0.80f, 0.11f, 0.15f),
                 new Ctl("rt", Ctl.TRIGGER, 1, "RT", 0.93f, 0.11f, 0.15f),
-                new Ctl("view", Ctl.BUTTON, B_VIEW, "⧉", 0.42f, 0.30f, 0.12f),
+                new Ctl("view", Ctl.BUTTON, B_VIEW, "▣", 0.42f, 0.30f, 0.12f),
                 new Ctl("guide", Ctl.BUTTON, B_GUIDE, "⌂", 0.50f, 0.30f, 0.12f),
                 new Ctl("menu", Ctl.BUTTON, B_MENU, "≡", 0.58f, 0.30f, 0.12f),
                 new Ctl("l3", Ctl.BUTTON, B_L3, "L3", 0.05f, 0.70f, 0.11f),
@@ -453,10 +522,13 @@ public class GamepadActivity extends Activity implements SensorEventListener {
 
         // ---------- layouts (3 slots)
         void load() {
+            dpadCircle = prefs.getBoolean("dpad_circle_" + slot, false);
+            dpadText();
             for (Ctl k : ctl) {
                 k.x = k.dx;
                 k.y = k.dy;
                 k.s = k.ds;
+                k.colour = 0;
             }
             try {
                 JSONArray a = new JSONArray(prefs.getString("layout_" + slot, "[]"));
@@ -467,6 +539,7 @@ public class GamepadActivity extends Activity implements SensorEventListener {
                             k.x = (float) e.getDouble(1);
                             k.y = (float) e.getDouble(2);
                             k.s = (float) e.getDouble(3);
+                            k.colour = e.optInt(4, 0);
                         }
                 }
             } catch (Exception ignored) {
@@ -477,7 +550,7 @@ public class GamepadActivity extends Activity implements SensorEventListener {
         void save() {
             try {
                 JSONArray a = new JSONArray();
-                for (Ctl k : ctl) a.put(new JSONArray().put(k.id).put(k.x).put(k.y).put(k.s));
+                for (Ctl k : ctl) a.put(new JSONArray().put(k.id).put(k.x).put(k.y).put(k.s).put(k.colour));
                 prefs.edit().putString("layout_" + slot, a.toString()).apply();
             } catch (Exception ignored) {
             }
@@ -488,8 +561,16 @@ public class GamepadActivity extends Activity implements SensorEventListener {
                 k.x = k.dx;
                 k.y = k.dy;
                 k.s = k.ds;
+                k.colour = 0;
             }
             selected = -1;
+            invalidate();
+        }
+
+        /** Colour for the picked control, or every control when none is picked. 0 = back to its own colour. */
+        void colourSelected(int col) {
+            if (selected >= 0) ctl[selected].colour = col;
+            else for (Ctl k : ctl) k.colour = col;
             invalidate();
         }
 
@@ -549,6 +630,7 @@ public class GamepadActivity extends Activity implements SensorEventListener {
                     py[id] = sdy[id] = y;
                     if (editing) {
                         selected = c;
+                        if (c >= 0) placeEditBar(ctl[c].y > 0.55f);
                         invalidate();
                         return true;
                     }
@@ -700,14 +782,99 @@ public class GamepadActivity extends Activity implements SensorEventListener {
             for (int i = 0; i < ctl.length; i++) drawCtl(c, i);
         }
 
-        private void glass(Canvas c, float x, float y, float rr, boolean on, int tint) {
+        /** The colour a control uses: yours, or its kind's default. */
+        private int tint(Ctl k, int fallback) {
+            return k.colour != 0 ? k.colour : fallback;
+        }
+
+        private int def(Ctl k) {
+            switch (k.id) {
+                case "ls":
+                case "rs":
+                case "l3":
+                case "r3":
+                    return 0xFF8B5CF6;
+                case "dpad":
+                    return 0xFF06B6D4;
+                case "lb":
+                case "rb":
+                    return 0xFFF97316;
+                case "lt":
+                case "rt":
+                    return 0xFFEC4899;
+                default:
+                    return 0xFF94A3B8;                            // view · guide · menu
+            }
+        }
+
+        private int alpha(int c, int a) {
+            return (c & 0x00FFFFFF) | (a << 24);
+        }
+
+        private int shade(int c, float f) {                       // f < 1 darker, > 1 lighter
+            int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+            if (f < 1) {
+                r = (int) (r * f);
+                g = (int) (g * f);
+                b = (int) (b * f);
+            } else {
+                float t = f - 1;
+                r += (int) ((255 - r) * t);
+                g += (int) ((255 - g) * t);
+                b += (int) ((255 - b) * t);
+            }
+            return 0xFF000000 | (r << 16) | (g << 8) | b;
+        }
+
+        /** Draws one key shape (circle, or rounded box when box != null) in the chosen look. */
+        private void key(Canvas c, float x, float y, float rr, RectF box, float corner, boolean on, int col) {
+            int fill, stroke;
+            float sw = dp(1.5f);
+            boolean glow = false;
+            switch (theme) {
+                case 0:                                           // Vivid
+                    fill = on ? alpha(col, 0xF0) : alpha(col, 0x4D);
+                    stroke = on ? 0xFFFFFFFF : alpha(shade(col, 1.25f), 0xD0);
+                    sw = dp(on ? 2f : 1.6f);
+                    break;
+                case 1:                                           // Neon
+                    fill = on ? alpha(col, 0xD8) : 0x55000000;
+                    stroke = on ? 0xFFFFFFFF : col;
+                    sw = dp(2.2f);
+                    glow = true;
+                    break;
+                case 2:                                           // Solid
+                    fill = on ? shade(col, 1.3f) : shade(col, 0.78f);
+                    stroke = on ? 0xFFFFFFFF : alpha(shade(col, 1.2f), 0xFF);
+                    break;
+                default:                                          // Glass
+                    fill = on ? alpha(col, 0xCC) : 0x26FFFFFF;
+                    stroke = on ? 0xFFFFFFFF : 0x40FFFFFF;
+                    break;
+            }
+            if (glow || (on && theme != 3)) {                     // soft halo
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(on ? 9 : 6));
+                p.setColor(alpha(col, on ? 0x55 : 0x30));
+                if (box != null) c.drawRoundRect(box, corner, corner, p);
+                else c.drawCircle(x, y, rr, p);
+            }
             p.setStyle(Paint.Style.FILL);
-            p.setColor(on ? (tint & 0x00FFFFFF) | 0xCC000000 : 0x26FFFFFF);
-            c.drawCircle(x, y, rr, p);
+            p.setColor(fill);
+            if (box != null) c.drawRoundRect(box, corner, corner, p);
+            else c.drawCircle(x, y, rr, p);
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(dp(1.5f));
-            p.setColor(on ? 0xFFFFFFFF : 0x40FFFFFF);
-            c.drawCircle(x, y, rr, p);
+            p.setStrokeWidth(sw);
+            p.setColor(stroke);
+            if (box != null) c.drawRoundRect(box, corner, corner, p);
+            else c.drawCircle(x, y, rr, p);
+        }
+
+        /** Text colour on a key: white, or the key's colour on dark looks when not pressed. */
+        private int ink(int col, boolean on, boolean ownColourText) {
+            if (on) return 0xFFFFFFFF;
+            if (ownColourText && (theme == 1 || theme == 3)) return col;
+            return theme == 2 ? 0xFFFFFFFF : 0xF2FFFFFF;
         }
 
         private void drawCtl(Canvas c, int i) {
@@ -721,24 +888,30 @@ public class GamepadActivity extends Activity implements SensorEventListener {
                 c.drawCircle(x, y, R * 1.08f, p);
                 p.setPathEffect(null);
             }
+            int col = tint(k, def(k));
             switch (k.kind) {
                 case Ctl.STICK: {
                     int o = "ls".equals(k.id) ? 0 : 2;
                     float sx = stick[o], sy = stick[o + 1];
                     if (o == 0 && tilt && sx == 0 && sy == 0) sx = tiltX;
+                    // the well
                     p.setStyle(Paint.Style.FILL);
-                    p.setColor(0x1AFFFFFF);
+                    p.setColor(theme == 3 ? 0x1AFFFFFF : alpha(col, theme == 2 ? 0x40 : 0x22));
                     c.drawCircle(x, y, R, p);
                     p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeWidth(dp(1.5f));
-                    p.setColor(0x33FFFFFF);
+                    p.setStrokeWidth(dp(theme == 1 ? 2f : 1.5f));
+                    p.setColor(theme == 3 ? 0x33FFFFFF : alpha(col, theme == 1 ? 0xFF : 0x88));
                     c.drawCircle(x, y, R, p);
                     boolean on = sx != 0 || sy != 0 || (buttons & (1 << k.bit)) != 0;
-                    glass(c, x + sx * R * 0.6f, y + sy * R * 0.6f, R * 0.42f, on, Ui.ACCENT);
-                    label(c, k.label, x + sx * R * 0.6f, y + sy * R * 0.6f, R * 0.3f, 0xCCFFFFFF);
+                    key(c, x + sx * R * 0.6f, y + sy * R * 0.6f, R * 0.42f, null, 0, on, col);
+                    label(c, k.label, x + sx * R * 0.6f, y + sy * R * 0.6f, R * 0.3f, ink(col, on, false));
                     break;
                 }
                 case Ctl.DPAD: {
+                    if (dpadCircle) {
+                        drawDpadCircle(c, x, y, R, col);
+                        break;
+                    }
                     float arm = R * 0.36f;
                     String[] arrows = {"▲", "▶", "▼", "◀"};
                     float[][] d = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
@@ -746,14 +919,8 @@ public class GamepadActivity extends Activity implements SensorEventListener {
                         boolean on = hat != 8 && dirHas(hat, j);
                         float bx = x + d[j][0] * R * 0.6f, by = y + d[j][1] * R * 0.6f;
                         r.set(bx - arm, by - arm, bx + arm, by + arm);
-                        p.setStyle(Paint.Style.FILL);
-                        p.setColor(on ? (Ui.ACCENT & 0x00FFFFFF) | 0xCC000000 : 0x26FFFFFF);
-                        c.drawRoundRect(r, arm * 0.35f, arm * 0.35f, p);
-                        p.setStyle(Paint.Style.STROKE);
-                        p.setStrokeWidth(dp(1.5f));
-                        p.setColor(on ? 0xFFFFFFFF : 0x40FFFFFF);
-                        c.drawRoundRect(r, arm * 0.35f, arm * 0.35f, p);
-                        label(c, arrows[j], bx, by, arm * 0.8f, 0xCCFFFFFF);
+                        key(c, bx, by, arm, r, arm * 0.35f, on, col);
+                        label(c, arrows[j], bx, by, arm * 0.8f, ink(col, on, true));
                     }
                     break;
                 }
@@ -761,12 +928,13 @@ public class GamepadActivity extends Activity implements SensorEventListener {
                     float bd = R * 0.52f, br = R * 0.27f;
                     float[][] pos = {{0, bd}, {bd, 0}, {-bd, 0}, {0, -bd}};
                     String[] names = {"A", "B", "X", "Y"};
-                    int[] col = {0xFF22C55E, 0xFFEF4444, 0xFF3B82F6, 0xFFEAB308};
+                    int[] own = {0xFF22C55E, 0xFFEF4444, 0xFF3B82F6, 0xFFEAB308};
                     int[] bits = {B_A, B_B, B_X, B_Y};
                     for (int j = 0; j < 4; j++) {
                         boolean on = (buttons & (1 << bits[j])) != 0;
-                        glass(c, x + pos[j][0], y + pos[j][1], br, on, col[j]);
-                        label(c, names[j], x + pos[j][0], y + pos[j][1], br * 0.95f, on ? Color.WHITE : col[j]);
+                        int cj = tint(k, own[j]);
+                        key(c, x + pos[j][0], y + pos[j][1], br, null, 0, on, cj);
+                        label(c, names[j], x + pos[j][0], y + pos[j][1], br * 0.95f, ink(cj, on, true));
                     }
                     break;
                 }
@@ -775,23 +943,58 @@ public class GamepadActivity extends Activity implements SensorEventListener {
                     boolean on = k.kind == Ctl.TRIGGER ? (k.bit == 0 ? lt : rt) : (buttons & (1 << k.bit)) != 0;
                     if (k.kind == Ctl.TRIGGER || k.id.equals("lb") || k.id.equals("rb")) {
                         r.set(x - R * 1.15f, y - R * 0.62f, x + R * 1.15f, y + R * 0.62f);
-                        p.setStyle(Paint.Style.FILL);
-                        p.setColor(on ? (Ui.ACCENT & 0x00FFFFFF) | 0xCC000000 : 0x26FFFFFF);
-                        c.drawRoundRect(r, R * 0.6f, R * 0.6f, p);
-                        p.setStyle(Paint.Style.STROKE);
-                        p.setStrokeWidth(dp(1.5f));
-                        p.setColor(on ? 0xFFFFFFFF : 0x40FFFFFF);
-                        c.drawRoundRect(r, R * 0.6f, R * 0.6f, p);
-                        label(c, k.label, x, y, R * 0.55f, 0xDDFFFFFF);
+                        key(c, x, y, R, r, R * 0.6f, on, col);
+                        label(c, k.label, x, y, R * 0.55f, ink(col, on, true));
                     } else {
-                        glass(c, x, y, R, on, Ui.ACCENT);
-                        label(c, k.label, x, y, R * 0.8f, 0xDDFFFFFF);
+                        key(c, x, y, R, null, 0, on, col);
+                        label(c, k.label, x, y, R * 0.8f, ink(col, on, true));
                     }
                     break;
                 }
                 default:
                     break;
             }
+        }
+
+        /** Round D-pad: a well with the 4 arrows on its rim; the knob sits on the direction your thumb points. */
+        private void drawDpadCircle(Canvas c, float x, float y, float R, int col) {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(theme == 3 ? 0x1AFFFFFF : alpha(col, theme == 2 ? 0x40 : 0x22));
+            c.drawCircle(x, y, R * 0.95f, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(theme == 1 ? 2f : 1.5f));
+            p.setColor(theme == 3 ? 0x33FFFFFF : alpha(col, theme == 1 ? 0xFF : 0x88));
+            c.drawCircle(x, y, R * 0.95f, p);
+            if (hat != 8) {                                        // the lit slice for the direction held
+                float start = hat * 45f - 90f - 22.5f;
+                r.set(x - R * 0.95f, y - R * 0.95f, x + R * 0.95f, y + R * 0.95f);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(alpha(col, 0x66));
+                c.drawArc(r, start, 45f, true, p);
+            }
+            // guide lines between the 8 directions
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(1));
+            p.setColor(0x22FFFFFF);
+            for (int j = 0; j < 8; j++) {
+                double a = Math.toRadians(j * 45 + 22.5 - 90);
+                c.drawLine(x + (float) Math.cos(a) * R * 0.3f, y + (float) Math.sin(a) * R * 0.3f,
+                        x + (float) Math.cos(a) * R * 0.92f, y + (float) Math.sin(a) * R * 0.92f, p);
+            }
+            String[] arrows = {"▲", "▶", "▼", "◀"};
+            for (int j = 0; j < 4; j++) {
+                double a = Math.toRadians(j * 90 - 90);
+                boolean on = hat != 8 && dirHas(hat, j);
+                label(c, arrows[j], x + (float) Math.cos(a) * R * 0.74f, y + (float) Math.sin(a) * R * 0.74f, R * 0.2f,
+                        on ? 0xFFFFFFFF : alpha(theme == 3 ? 0xFFFFFFFF : shade(col, 1.3f), 0xCC));
+            }
+            float kx = x, ky = y;
+            if (hat != 8) {
+                double a = Math.toRadians(hat * 45 - 90);
+                kx += (float) Math.cos(a) * R * 0.45f;
+                ky += (float) Math.sin(a) * R * 0.45f;
+            }
+            key(c, kx, ky, R * 0.3f, null, 0, hat != 8, col);
         }
 
         private boolean dirHas(int h, int j) {
