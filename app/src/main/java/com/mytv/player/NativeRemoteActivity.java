@@ -860,6 +860,8 @@ public class NativeRemoteActivity extends AppCompatActivity {
         board.put("music", UiKit.tile(this, "list-music", T.t("Music"), T.t("on this phone"), 0xFFD946EF,
                             v -> startActivity(new Intent(this, PhoneLibraryActivity.class).putExtra(PhoneLibraryActivity.EXTRA_AUDIO, true))));
         board.put("live_tv_screen", UiKit.tile(this, "monitor-play", T.t("Live TV screen"), T.t("see the TV here"), 0xFFEC4899, v -> openScreen()));
+        board.put("gamepad", UiKit.tile(this, "gamepad-2", T.t("Gamepad"), T.t("this phone as a game controller"), 0xFF22C55E,
+                v -> GamepadActivity.open(this, ip)));
         board.put("queue", tQueue);
         board.put("apps", UiKit.tile(this, "layout-grid", T.t("Apps"), "Netflix, YouTube…", 0xFFF97316, v -> openSheet(appsPage, T.t("Apps"), "layout-grid")));
         board.put("cast", UiKit.tile(this, "cast", T.t("Cast"), T.t("phone videos, links"), 0xFF3B82F6, v -> showTab(3)));

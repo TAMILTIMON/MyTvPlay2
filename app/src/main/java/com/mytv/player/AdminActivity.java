@@ -52,7 +52,7 @@ public class AdminActivity extends Activity {
                     {"present", "Present"}, {"eq", "Equalizer"}, {"ai_assistant", "AI assistant"}},
             {{"Cloud & network", "☁"}, {"seedr", "Seedr"}, {"torrents", "Torrents / magnets"}, {"vpn", "VPN"},
                     {"network", "Network folders"}, {"storage", "SD Card & USB"}, {"share", "Share phone videos"}},
-            {{"TV & remote", "📺"}, {"cast_screen", "Cast screen"}, {"live_tv_screen", "Live TV screen"}, {"apps", "Apps"}, {"updates", "Updates"}}};
+            {{"TV & remote", "📺"}, {"cast_screen", "Cast screen"}, {"live_tv_screen", "Live TV screen"}, {"gamepad", "Gamepad"}, {"apps", "Apps"}, {"updates", "Updates"}}};
 
     static void open(Context c) {
         if (!Auth.isAdmin()) {

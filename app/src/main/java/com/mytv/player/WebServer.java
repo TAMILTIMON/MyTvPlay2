@@ -566,6 +566,20 @@ public class WebServer extends NanoHTTPD {
                     return json(o.toString());
                 }
 
+                case "/gamepad": {                                    // 🎮 phone as a game controller
+                    if ("stop".equals(val(p, "op"))) {
+                        TvGamepad.stop();
+                        return json("{\"ok\":true}");
+                    }
+                    try {
+                        String m = TvGamepad.start(ctx);
+                        return json("{\"ok\":true,\"mode\":\"" + m + "\",\"port\":" + TvGamepad.UDP_PORT
+                                + ",\"token\":" + TvGamepad.token() + "}");
+                    } catch (Exception e) {
+                        return fail(String.valueOf(e.getMessage()));
+                    }
+                }
+
                 case "/touch": {                                      // 👆 tap / hold / drag on the TV from the phone's live picture
                     String why = TvTouch.run(ctx, val(p, "a"), parseFloatOr(val(p, "x"), 0.5f), parseFloatOr(val(p, "y"), 0.5f),
                             parseFloatOr(val(p, "x2"), -1f), parseFloatOr(val(p, "y2"), -1f), parseIntOr(val(p, "ms"), 300));
