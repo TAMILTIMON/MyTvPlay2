@@ -138,6 +138,7 @@ public class GamepadActivity extends Activity implements SensorEventListener {
         });
         vibBtn.setAlpha(vib ? 1f : 0.35f);
         bar.addView(vibBtn);
+        bar.addView(small("bluetooth", v -> btPanel()));
         tiltBtn.setAlpha(0.35f);
         status = Ui.text(this, 11, 0xCCFFFFFF, false);
         status.setPadding(dp(6), 0, 0, 0);
@@ -209,7 +210,8 @@ public class GamepadActivity extends Activity implements SensorEventListener {
         el.bottomMargin = dp(10);
         root.addView(editBar, el);
         setContentView(root);
-        connect();
+        if (ip == null || ip.isEmpty()) main.post(this::btPanel);      // no TV: straight to Bluetooth
+        else connect();
     }
 
     private void immersive() {
@@ -279,6 +281,7 @@ public class GamepadActivity extends Activity implements SensorEventListener {
 
     // ------------------------------------------------------------------ TV connection
     private void connect() {
+        if (btMode || ip == null || ip.isEmpty()) return;
         status.setText(T.t("Connecting…"));
         io.execute(() -> {
             try {
@@ -327,9 +330,10 @@ public class GamepadActivity extends Activity implements SensorEventListener {
 
     @Override
     protected void onDestroy() {
+        if (bt != null) bt.stop();
         if (sender != null) sender.quit();
         final String to = ip;
-        new Thread(() -> {
+        if (to != null && !to.isEmpty()) new Thread(() -> {
             try {
                 Map<String, String> p = new HashMap<>();
                 p.put("op", "stop");
@@ -339,6 +343,111 @@ public class GamepadActivity extends Activity implements SensorEventListener {
         }).start();
         io.shutdownNow();
         super.onDestroy();
+    }
+
+    // ------------------------------------------------------------------ Bluetooth: any console / TV / PC
+    private BtGamepad bt;
+    private boolean btMode;
+    private TextView btStatus;
+    private static final int REQ_BT = 71;
+
+    /** Bluetooth panel: make the phone visible to pair, or pick a paired device; or go back to the TV over Wi-Fi. */
+    private void btPanel() {
+        if (!BtGamepad.possible()) {
+            android.widget.Toast.makeText(this, T.t("Bluetooth controller needs Android 9 or newer"), android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 31 && (checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != 0
+                || checkSelfPermission(android.Manifest.permission.BLUETOOTH_ADVERTISE) != 0)) {
+            requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT,
+                    android.Manifest.permission.BLUETOOTH_ADVERTISE}, REQ_BT);
+            return;
+        }
+        android.bluetooth.BluetoothAdapter ad = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+        try {
+            if (ad != null && !ad.isEnabled()) {
+                startActivity(new Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE));
+                return;                                            // tap the Bluetooth button again once it's on
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!btMode) {
+            btMode = true;
+            pad.releaseAll();
+            if (sender != null) {                                  // the TV over Wi-Fi rests meanwhile
+                sender.quit();
+                sender = null;
+            }
+            bt = new BtGamepad(this, (text, dev) -> {
+                status.setText("ᛒ " + text);
+                status.setTextColor(dev != null ? 0xFF60A5FA : 0xCCFFFFFF);
+                if (btStatus != null) btStatus.setText(text);
+            });
+            if (!bt.start()) {
+                bt = null;
+                btMode = false;
+                android.widget.Toast.makeText(this, T.t("This phone doesn't offer Bluetooth controller mode"), android.widget.Toast.LENGTH_LONG).show();
+                connect();
+                return;
+            }
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        btStatus = Ui.text(this, 13, 0xFF60A5FA, true);
+        btStatus.setText(bt != null && bt.host() != null ? T.t("Playing on") + " " + BtGamepad.name(bt.host())
+                : T.t("Ready: pair from the TV / PC, or pick a paired device"));
+        box.addView(btStatus);
+        TextView how = Ui.text(this, 12, 0xCCFFFFFF, false);
+        how.setText(T.t("New device: tap 'Make phone visible', then on the TV / PC open Bluetooth → Add device / accessory and pick this phone. Works with Android TV, Google TV, Fire TV, Windows, Mac, Linux, Steam, tablets. PlayStation, Xbox and Switch accept only their own controllers."));
+        how.setPadding(0, dp(6), 0, dp(8));
+        box.addView(how);
+        TextView vis = chip(T.t("Make phone visible (2 min)"), v -> {
+            try {
+                startActivity(new Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+                        .putExtra(android.bluetooth.BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120));
+            } catch (Throwable ignored) {
+            }
+        });
+        box.addView(vis);
+        TextView pt = Ui.text(this, 12, 0x99FFFFFF, true);
+        pt.setText(T.t("Paired devices — tap to play on it:"));
+        pt.setPadding(0, dp(10), 0, dp(4));
+        box.addView(pt);
+        try {
+            for (final android.bluetooth.BluetoothDevice d : ad.getBondedDevices()) {
+                TextView row = chip("ᛒ  " + BtGamepad.name(d), v -> {
+                    if (bt != null) bt.connect(d);
+                    btStatus.setText(T.t("Connecting to") + " " + BtGamepad.name(d) + "…");
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.topMargin = dp(4);
+                box.addView(row, lp);
+            }
+        } catch (Throwable ignored) {
+        }
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(box);
+        GlassDialog g = new GlassDialog(this).setTitle("🎮 " + T.t("Bluetooth controller")).setView(sv)
+                .setPositiveButton(T.t("Play"), null);
+        if (ip != null && !ip.isEmpty()) g.setNegativeButton(T.t("Use Wi-Fi (this TV)"), (d, w) -> {
+            if (bt != null) bt.stop();
+            bt = null;
+            btMode = false;
+            connect();
+        });
+        g.show();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req != REQ_BT) return;
+        for (int r : res)
+            if (r != 0) {
+                android.widget.Toast.makeText(this, T.t("Bluetooth permission is needed for the Bluetooth controller"), android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+        btPanel();
     }
 
     /** Sends the latest state at once when it changes, and again every 100 ms. */
@@ -764,7 +873,9 @@ public class GamepadActivity extends Activity implements SensorEventListener {
             rep[6] = axis(stick[2]);
             rep[7] = axis(stick[3]);
             rep[8] = (byte) (rt ? 255 : 0);
-            if (sender != null) sender.set(rep);
+            if (btMode) {
+                if (bt != null) bt.send(rep);
+            } else if (sender != null) sender.set(rep);
         }
 
         private byte axis(float v) {

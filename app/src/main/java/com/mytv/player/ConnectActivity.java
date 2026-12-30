@@ -103,6 +103,8 @@ public class ConnectActivity extends AppCompatActivity {
         phoneTiles = new java.util.LinkedHashMap<>();
         phoneTiles.put("scan", UiKit.tile(this, "refresh-cw", T.t("Scan again"), T.t("find TVs on this Wi-Fi"), 0xFF8B5CF6, v -> startScan()));
         phoneTiles.put("address", UiKit.tile(this, "keyboard", T.t("Enter TV address"), T.t("type the TV's IP"), 0xFF3B82F6, v -> manual()));
+        phoneTiles.put("bt_gamepad", UiKit.tile(this, "gamepad-2", T.t("Bluetooth gamepad"), T.t("play on any TV, PC or tablet"), 0xFF22C55E,
+                v -> GamepadActivity.open(this, null)));
         phoneTiles.put("group", UiKit.tile(this, "layers", T.t("TV group"), T.t("control several TVs at once"), 0xFF14B8A6, v -> TvGroup.manage(this, null)));
         phoneTiles.put("gallery", UiKit.tile(this, "image", T.t("Gallery"), T.t("photos & editing"), 0xFF6366F1,
                 v -> GalleryActivity.open(this)));
