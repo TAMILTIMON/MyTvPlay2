@@ -545,6 +545,12 @@ public class MainActivity extends AppCompatActivity {
             if (!Ui.isTv(this)) {
                 rows.add(T.t("📱   Remote control a TV"));
                 actions.add(() -> startActivity(new Intent(this, ConnectActivity.class)));
+                // 🎮 the phone as a game controller: your TV over Wi-Fi, or any TV / PC / tablet over Bluetooth
+                rows.add("🎮   " + T.t("Gamepad") + "  ·  " + T.t("play games on the TV, PC or tablet"));
+                actions.add(() -> {
+                    String tv = Store.getStr("last_tv", "");
+                    GamepadActivity.open(this, tv.isEmpty() || tv.startsWith("cloud:") ? null : tv);
+                });
             }
             rows.add("🎬   " + T.t("Library") + "  ·  " + T.t("movie posters, watched ✓, sort & filter"));
             actions.add(() -> startActivity(new Intent(this, LibraryActivity.class)));
