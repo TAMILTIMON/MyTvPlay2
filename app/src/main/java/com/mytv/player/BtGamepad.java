@@ -162,14 +162,44 @@ final class BtGamepad {
     }
 
     /** Plays on an already paired device (TV, PC…). */
-    void connect(BluetoothDevice d) {
+    void connect(final BluetoothDevice d) {
         wanted = d;
-        if (hid == null || !registered) return;                    // done once registered
+        say(T.t("Connecting to") + " " + name(d) + "…", null);
+        if (hid == null || !registered) {                          // done once registered
+            watch(d);
+            return;
+        }
         try {
             if (host != null && !host.equals(d)) hid.disconnect(host);
-            hid.connect(d);
+            if (!hid.connect(d)) {
+                say(T.t("The phone couldn't start a controller connection to") + " " + name(d) + ". " + HINT, null);
+                return;
+            }
         } catch (Throwable e) {
             say(String.valueOf(e.getMessage()), null);
+            return;
+        }
+        watch(d);
+    }
+
+    /** What to do when a device paired before as a "phone" won't take the controller (Batocera, Linux, Windows). */
+    static final String HINT = "Forget this phone on that device and pair again from it while this Bluetooth screen is open — it must see the phone as a controller.";
+
+    /** No answer within 12 s: say so with the fix, instead of "Connecting…" for ever. */
+    private void watch(final BluetoothDevice d) {
+        main.postDelayed(() -> {
+            if (closed || d.equals(host) || !d.equals(wanted)) return;
+            say(T.t("No answer from") + " " + name(d) + ". " + T.t(HINT), null);
+        }, 12000);
+    }
+
+    /** Removes the pairing on this phone (hidden Android call; most phones allow it). */
+    static boolean forget(BluetoothDevice d) {
+        try {
+            Object r = d.getClass().getMethod("removeBond").invoke(d);
+            return !(r instanceof Boolean) || (Boolean) r;
+        } catch (Throwable e) {
+            return false;
         }
     }
 

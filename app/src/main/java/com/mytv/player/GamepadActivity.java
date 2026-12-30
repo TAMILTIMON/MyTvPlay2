@@ -390,6 +390,9 @@ public class GamepadActivity extends Activity implements SensorEventListener {
                 connect();
                 return;
             }
+            // Like the phone's own Bluetooth page: be visible at once, so a console / PC searching for
+            // controllers finds this phone (now offering a gamepad) without an extra tap.
+            main.postDelayed(this::makeVisible, 900);
         }
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -401,23 +404,23 @@ public class GamepadActivity extends Activity implements SensorEventListener {
         how.setText(T.t("New device: tap 'Make phone visible', then on the TV / PC open Bluetooth → Add device / accessory and pick this phone. Works with Android TV, Google TV, Fire TV, Windows, Mac, Linux, Steam, tablets. PlayStation, Xbox and Switch accept only their own controllers."));
         how.setPadding(0, dp(6), 0, dp(8));
         box.addView(how);
-        TextView vis = chip(T.t("Make phone visible (2 min)"), v -> {
-            try {
-                startActivity(new Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
-                        .putExtra(android.bluetooth.BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120));
-            } catch (Throwable ignored) {
-            }
-        });
+        TextView vis = chip(T.t("Make phone visible (2 min)"), v -> makeVisible());
         box.addView(vis);
         TextView pt = Ui.text(this, 12, 0x99FFFFFF, true);
-        pt.setText(T.t("Paired devices — tap to play on it:"));
+        pt.setText(T.t("Paired devices — tap to play on it · hold to forget it:"));
         pt.setPadding(0, dp(10), 0, dp(4));
         box.addView(pt);
         try {
             for (final android.bluetooth.BluetoothDevice d : ad.getBondedDevices()) {
                 TextView row = chip("ᛒ  " + BtGamepad.name(d), v -> {
                     if (bt != null) bt.connect(d);
-                    btStatus.setText(T.t("Connecting to") + " " + BtGamepad.name(d) + "…");
+                });
+                row.setOnLongClickListener(v -> {                    // hold: forget it on the phone (to pair again)
+                    boolean ok = BtGamepad.forget(d);
+                    android.widget.Toast.makeText(this, ok ? T.t("Forgotten on this phone. Now forget the phone on that device too, then pair from there.")
+                            : T.t("Forget it in the phone's Bluetooth settings"), android.widget.Toast.LENGTH_LONG).show();
+                    if (ok) v.setVisibility(View.GONE);
+                    return true;
                 });
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
                 lp.topMargin = dp(4);
@@ -436,6 +439,17 @@ public class GamepadActivity extends Activity implements SensorEventListener {
             connect();
         });
         g.show();
+    }
+
+    /** Visible to other devices for 2 minutes (Android asks once). Skipped when it already is. */
+    private void makeVisible() {
+        try {
+            android.bluetooth.BluetoothAdapter ad = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+            if (ad != null && ad.getScanMode() == android.bluetooth.BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE) return;
+            startActivity(new Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+                    .putExtra(android.bluetooth.BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120));
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
