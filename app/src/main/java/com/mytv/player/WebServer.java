@@ -684,13 +684,30 @@ public class WebServer extends NanoHTTPD {
                             : fg ? "Depth layer saved" : "Wallpaper saved on the TV");
                 }
                 case "/vfx": {                                        // 🎚 Equalizer Pro for the video player, from the phone
-                    if (!val(p, "get").isEmpty()) {
-                        JSONObject o = new JSONObject();
-                        o.put("ok", true).put("state", TvFxSync.state("vfx_"));
+                    if (!val(p, "spec").isEmpty()) {                  // the TV's live spectrum for the phone's curve
+                        JSONObject o = new JSONObject().put("ok", true).put("playing", Remote.player != null);
+                        int[] b = TvSpectrum.bands(ctx);
+                        if (b != null) {
+                            org.json.JSONArray a = new org.json.JSONArray();
+                            for (int x : b) a.put(x);
+                            o.put("spec", a);
+                        } else o.put("why", TvSpectrum.why());
                         return json(o.toString());
                     }
-                    String r = TvFxSync.receive(val(p, "s"));
-                    return "ok".equals(r) ? json("{\"ok\":true}") : fail(r);
+                    if (p.containsKey("mix51") || p.containsKey("spdif")) {   // sound switches from the phone
+                        String k = p.containsKey("mix51") ? "mix51" : "spdif";
+                        command(k, "1".equals(val(p, k)) ? "1" : "0", "");
+                    }
+                    JSONObject o = new JSONObject().put("ok", true);
+                    if (p.containsKey("s")) {
+                        String r = TvFxSync.receive(val(p, "s"));
+                        if (!"ok".equals(r)) return fail(r);
+                    }
+                    if (!val(p, "get").isEmpty()) o.put("state", TvFxSync.state("vfx_"));
+                    // what the phone should know: is a film playing, and can effects reach its sound at all
+                    o.put("playing", Remote.player != null).put("spdif", Store.getBool("spdif", false))
+                            .put("mix51", Store.getBool("mix51", false));
+                    return json(o.toString());
                 }
                 case "/wallcfg": {                                    // style · color · dim · depth · layout · clear
                     if (!val(p, "clear").isEmpty()) {

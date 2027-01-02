@@ -3,6 +3,10 @@ package com.mytv.player;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.HashMap;
+import java.util.Map;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.media.audiofx.Visualizer;
@@ -161,6 +165,21 @@ public class PowerEqActivity extends AppCompatActivity {
         presetBtn.setOnClickListener(v -> pickPreset());
         pr.addView(presetBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
         p.addView(pr);
+        if (forTv) {                                             // the TV's sound switches
+            mixChip = Ui.text(this, 13, Color.WHITE, true);
+            mixChip.setPadding(dp(14), dp(10), dp(14), dp(10));
+            mixChip.setBackground(round(0xFF24242C, 20));
+            mixChip.setOnClickListener(v -> {
+                boolean on = !TvFxSync.tvMix51;
+                TvFxSync.tvMix51 = on;                           // shown at once, confirmed by the TV
+                if (on) TvFxSync.tvSpdif = false;
+                tvStatus();
+                TvFxSync.setSwitch("mix51", on);
+            });
+            LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ml.setMargins(0, dp(4), 0, dp(8));
+            p.addView(mixChip, ml);
+        }
 
         body = new FrameLayout(this);
         p.addView(body);
@@ -465,8 +484,10 @@ public class PowerEqActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------------ live spectrum (Android's audio visualizer)
     private void updateSpectrumHint() {
-        if (forTv) {                                                 // the sound plays on the TV, not here
-            spectrumHint.setText("  " + T.t("Changes play on the TV right away"));
+        if (forTv) {                                                 // the sound plays on the TV: its bars come from there
+            TvFxSync.onResult = this::tvStatus;
+            tvStatus();
+            startTvSpectrum();
             return;
         }
         boolean ok = Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
@@ -474,7 +495,102 @@ public class PowerEqActivity extends AppCompatActivity {
         if (ok) startSpectrum();
     }
 
+    // ------------------------------------------------------------------ TV mode: status + the TV's live bars
+    private TextView mixChip;
+    private volatile boolean tvSpecOn;
+    private volatile boolean tvLive;
+    private volatile String tvWhy = "";
+
+    /** The line under the curve: did it reach the TV, is a film playing, can effects touch its sound. */
+    private void tvStatus() {
+        String s;
+        int col = 0x99FFFFFF;
+        if (!TvFxSync.lastError.isEmpty()) {
+            s = "⚠ " + TvFxSync.lastError;
+            col = 0xFFFBBF24;
+        } else if (TvFxSync.heard && TvFxSync.tvSpdif) {
+            s = "⚠ " + T.t("Passthrough is on: the TV sends Dolby / DTS to the soundbar untouched, so the equalizer can't change it. Tap here to turn passthrough off.");
+            col = 0xFFFBBF24;
+        } else if (TvFxSync.heard && !TvFxSync.tvPlaying) {
+            s = T.t("Nothing is playing on the TV — your settings are saved and apply when a film plays");
+        } else if (tvLive) {
+            s = "● " + T.t("Live from the TV · changes play right away");
+            col = 0xFF4ADE80;
+        } else if ("permission".equals(tvWhy)) {
+            s = "✓ " + T.t("Changes play on the TV. Live bars: turn on the Full remote, or on the TV allow ZH Play's 'microphone' (only the film's sound is read)");
+        } else if ("unavailable".equals(tvWhy)) {
+            s = "✓ " + T.t("Changes play on the TV (this TV doesn't share its sound for live bars)");
+        } else {
+            s = "✓ " + T.t("Changes play on the TV right away");
+        }
+        spectrumHint.setText("  " + s);
+        spectrumHint.setTextColor(col);
+        if (mixChip != null) {
+            boolean on = TvFxSync.tvMix51;
+            mixChip.setText("🔉  " + T.t("5.1 → 2.1 boost") + ":  " + T.t(on ? "On" : "Off") + "\n"
+                    + T.t("For 5.1 films that sound quiet or thin on the soundbar: bass and voices folded into 2 speakers, louder. Live streams too."));
+            mixChip.setBackground(on ? Ui.gradient(this, 20) : round(0xFF24242C, 20));
+        }
+    }
+
+    /** Asks the TV for its bars ~8 times a second while this screen is open. */
+    private void startTvSpectrum() {
+        if (tvSpecOn) return;
+        tvSpecOn = true;
+        new Thread(() -> {
+            int noAnswer = 0;
+            while (tvSpecOn) {
+                long wait = 120;
+                try {
+                    Map<String, String> q = new HashMap<>();
+                    q.put("spec", "1");
+                    JSONObject r = TvClient.post(TvFxSync.ip, "/vfx", q);
+                    JSONArray a = r.optJSONArray("spec");
+                    if (a != null) {
+                        final float[] f = new float[a.length()];
+                        for (int i = 0; i < f.length; i++) f[i] = a.optInt(i) / 100f;
+                        runOnUiThread(() -> {
+                            if (!tvSpecOn) return;
+                            curve.setSpectrum(f);
+                            if (!tvLive) {
+                                tvLive = true;
+                                tvStatus();
+                            }
+                        });
+                        noAnswer = 0;
+                    } else {
+                        final String w = r.has("why") ? r.optString("why") : "old";
+                        if ("old".equals(w) && ++noAnswer > 3) tvSpecOn = false;   // TV's ZH Play is older
+                        runOnUiThread(() -> {
+                            curve.setSpectrum(null);
+                            boolean changed = tvLive || !w.equals(tvWhy);
+                            tvLive = false;
+                            tvWhy = w;
+                            if (changed) tvStatus();
+                        });
+                        wait = 1000;
+                    }
+                } catch (Throwable e) {
+                    wait = 1500;
+                }
+                try {
+                    Thread.sleep(wait);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "tv-spectrum").start();
+    }
+
     private void askSpectrum() {
+        if (forTv) {
+            if (TvFxSync.heard && TvFxSync.tvSpdif) {
+                TvFxSync.tvSpdif = false;
+                tvStatus();
+                TvFxSync.setSwitch("spdif", false);
+            }
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             new UiDialog(this).setTitle(T.t("Live spectrum"))
                     .setMessage(T.t("Android only lets apps draw the moving music bars with the \"microphone\" permission. ZH Play reads only the song's own sound — nothing is recorded or sent."))
@@ -594,5 +710,8 @@ public class PowerEqActivity extends AppCompatActivity {
         super.onPause();
         MusicService.unlisten(miniUpd);
         stopSpectrum();
+        tvSpecOn = false;
+        tvLive = false;
+        if (TvFxSync.onResult != null) TvFxSync.onResult = null;
     }
 }

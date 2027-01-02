@@ -27,6 +27,43 @@ final class TvFxSync {
     private static final Handler H = new Handler(Looper.getMainLooper());
     private static volatile boolean sending, again;
     static volatile String lastError = "";
+    /** What the TV said last: a film is playing · passthrough is on (effects can't reach Dolby/DTS) · 5.1 → 2.1 boost. */
+    static volatile boolean tvPlaying, tvSpdif, tvMix51, heard;
+    /** The phone's Equalizer Pro screen: refresh its status line (main thread). */
+    static volatile Runnable onResult;
+
+    private static void took(JSONObject r) {
+        if (r == null) return;
+        if (r.has("playing")) {
+            heard = true;
+            tvPlaying = r.optBoolean("playing");
+            tvSpdif = r.optBoolean("spdif");
+            tvMix51 = r.optBoolean("mix51");
+        }
+    }
+
+    private static void told() {
+        Runnable r = onResult;
+        if (r != null) H.post(r);
+    }
+
+    /** Phone: a sound switch on the TV (mix51 = 5.1 → 2.1 boost, spdif = passthrough). */
+    static void setSwitch(final String key, final boolean on) {
+        final String to = ip;
+        if (to == null || to.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                Map<String, String> p = new HashMap<>();
+                p.put(key, on ? "1" : "0");
+                JSONObject r = TvClient.post(to, "/vfx", p);
+                lastError = r.optBoolean("ok", true) ? "" : r.optString("error", "");
+                took(r);
+            } catch (Throwable e) {
+                lastError = T.t("Couldn't reach the TV");
+            }
+            told();
+        }).start();
+    }
 
     /** All settings of one engine as JSON. */
     static JSONObject state(String pfx) {
@@ -78,12 +115,14 @@ final class TvFxSync {
                     p.put("s", st);
                     JSONObject r = TvClient.post(to, "/vfx", p);
                     lastError = r.optBoolean("ok", true) ? "" : r.optString("error", "");
+                    took(r);
                 } catch (TvClient.AuthNeeded e) {
                     lastError = T.t("Pair this phone with the TV first");
                 } catch (Throwable e) {
                     lastError = T.t("Couldn't reach the TV");
                 }
                 sending = false;
+                told();
                 if (again) {
                     again = false;
                     H.post(send);
@@ -106,6 +145,8 @@ final class TvFxSync {
                 p.put("get", "1");
                 JSONObject r = TvClient.post(tvIp, "/vfx", p);
                 if (r.has("state")) write("tvfx_", r.getJSONObject("state"));
+                took(r);
+                lastError = "";
             } catch (TvClient.AuthNeeded e) {
                 err = T.t("Pair this phone with the TV first");
             } catch (Throwable e) {

@@ -78,6 +78,8 @@ public class PlayerActivity extends AppCompatActivity {
     static final float[] DEFAULT_FREQS = {60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000};
 
     static volatile String[] PRESETS;
+    /** The movie's Android audio session (0: none) — the TV's live spectrum for the phone listens to it. */
+    static volatile int fxSessionNow;
     static volatile float[] BAND_FREQS;
 
     // ---------- engine ----------
@@ -1629,8 +1631,19 @@ public class PlayerActivity extends AppCompatActivity {
         o.add("--http-reconnect");
         o.add("--avcodec-skiploopfilter=1");      // VLC for Android's default: keeps software-decoded HD smooth
         o.add("--audio-time-stretch");
-        if (Store.getBool("spdif", false)) o.add("--spdif");       // Dolby / DTS sent as-is to the TV / soundbar (HDMI ARC)
+        boolean mix51 = Store.getBool("mix51", false);
+        // Dolby / DTS sent as-is to the TV / soundbar (HDMI ARC). Not with the 5.1 → 2.1 mix: that needs the sound decoded here.
+        if (Store.getBool("spdif", false) && !mix51) o.add("--spdif");
         List<String> af = new ArrayList<>();
+        if (mix51) {
+            // 🔊 5.1 → 2.1 boost. VLC folds 5.1 into stereo but DROPS the LFE (bass) channel and keeps the voice at -3 dB,
+            // so 5.1 films sound thin and quiet next to stereo ones. Here the LFE is first added into the centre
+            // channel (remap, not scaled down), so the fold gives both speakers the bass and the dialogue; a gentle
+            // compressor with make-up gain then brings the level up to a stereo film's. Stereo films pass unchanged.
+            af.add("remap");
+            o.add("--aout-remap-channel-lfe=1");                  // 1 = centre
+            o.add("--no-aout-remap-normalize");
+        }
         int dl = dialogLevel();
         if (dl > 0) {
             // clear dialogue: loud music / fights squeezed, quiet voices lifted (works all the time while On)
@@ -1643,6 +1656,15 @@ public class PlayerActivity extends AppCompatActivity {
             o.add("--compressor-ratio=" + ratio[dl]);
             o.add("--compressor-knee=4");
             o.add("--compressor-makeup-gain=" + gain[dl]);
+        } else if (mix51) {
+            af.add("compressor");                                 // louder without clipping (dialogue level unchanged)
+            o.add("--compressor-rms-peak=0.2");
+            o.add("--compressor-attack=15");
+            o.add("--compressor-release=150");
+            o.add("--compressor-threshold=-18");
+            o.add("--compressor-ratio=3");
+            o.add("--compressor-knee=6");
+            o.add("--compressor-makeup-gain=8");
         }
         if (Store.getBool("level", false)) {
             // same loudness between channels / videos
@@ -1677,12 +1699,35 @@ public class PlayerActivity extends AppCompatActivity {
         try {
             libVLC = new LibVLC(this, o);
         } catch (Throwable t) {                                   // an engine without that option: as before
-            if (fxSession > 0) {
-                o.remove("--audiotrack-session-id=" + fxSession);
-                fxSession = 0;
+            libVLC = null;
+            if (mix51) {                                          // this VLC has no channel remapper: plain fold
+                o.remove("--aout-remap-channel-lfe=1");
+                o.remove("--no-aout-remap-normalize");
+                for (int i = 0; i < o.size(); i++) {
+                    String x = o.get(i);
+                    if (!x.startsWith("--audio-filter=")) continue;
+                    String rest = x.substring(15).replace("remap:", "").replace("remap", "");
+                    if (rest.isEmpty()) o.remove(i);
+                    else o.set(i, "--audio-filter=" + rest);
+                    break;
+                }
+                try {
+                    libVLC = new LibVLC(this, o);
+                } catch (Throwable ignored) {
+                }
             }
-            libVLC = new LibVLC(this, o);
+            if (libVLC == null) {
+                if (fxSession > 0) {
+                    o.remove("--audiotrack-session-id=" + fxSession);
+                    fxSession = 0;
+                }
+                libVLC = new LibVLC(this, o);
+            }
         }
+        fxSessionNow = fxSession;
+        // Equalizer Pro's bands go through VLC's equalizer (every TV), Android effects do the rest
+        FxEngine.videoBandsInVlc = true;
+        FxEngine.onVideoChange = () -> handler.post(this::applyEq);
         if (fxSession > 0) MusicFx.VIDEO.attach(fxSession);
         mp = new MediaPlayer(libVLC);
         mp.setEventListener(events);
@@ -1717,6 +1762,9 @@ public class PlayerActivity extends AppCompatActivity {
             libVLC = null;
         }
         MusicFx.VIDEO.release();
+        FxEngine.onVideoChange = null;
+        FxEngine.videoBandsInVlc = false;
+        fxSessionNow = 0;
         closePfd();
     }
 
@@ -2820,19 +2868,25 @@ public class PlayerActivity extends AppCompatActivity {
     private void applyEq() {
         if (mp == null) return;
         int dl = dialogLevel();
-        if (!Store.getBool("eq_on", false) && dl == 0) {
+        boolean pro = MusicFx.VIDEO.on();                    // Equalizer Pro (from the TV menu or the phone)
+        if (!Store.getBool("eq_on", false) && dl == 0 && !pro) {
             mp.setEqualizer(null);
             return;
         }
         try {
             MediaPlayer.Equalizer eq = MediaPlayer.Equalizer.create();
             boolean user = Store.getBool("eq_on", false);
-            eq.setPreAmp((user ? Store.getFloat("eq_preamp", 0f) : 0f) - (dl > 0 ? dl : 0));
+            float pre = (user ? Store.getFloat("eq_preamp", 0f) : 0f) - (dl > 0 ? dl : 0);
+            if (pro) pre += MusicFx.VIDEO.preamp() / 100f;
+            eq.setPreAmp(Math.max(-20f, Math.min(20f, pre)));
             float[] b = Store.getBands();
             int n = Math.min(b.length, MediaPlayer.Equalizer.getBandCount());
+            int[] eff = pro ? MusicFx.VIDEO.effective() : null;
             float m = dl == 1 ? 0.8f : dl == 2 ? 1.3f : dl == 3 ? 1.9f : 0f;
             for (int i = 0; i < n; i++) {
                 float v = (user ? b[i] : 0f) + (i < VOICE.length ? VOICE[i] * m : 0f);
+                // Pro's curve read at VLC's own band frequencies (60 Hz … 16 kHz)
+                if (pro) v += MusicFx.VIDEO.responseDb(MediaPlayer.Equalizer.getBandFrequency(i), eff);
                 eq.setAmp(i, Math.max(-20f, Math.min(20f, v)));
             }
             mp.setEqualizer(eq);
@@ -3475,6 +3529,8 @@ public class PlayerActivity extends AppCompatActivity {
         } });
         labels.add("4K  " + T.t("4K / UHD mode") + ": " + T.t(uhdAuto() ? "Auto" : "Off") + (uhdActive ? "  (" + T.t("now 4K") + ")" : ""));
         acts.add(new Runnable() { public void run() { command("uhd", uhdAuto() ? "1" : "0", ""); } });
+        labels.add("🔉  " + T.t("5.1 → 2.1 boost (louder 5.1 films on a soundbar)") + ": " + T.t(Store.getBool("mix51", false) ? "On" : "Off"));
+        acts.add(new Runnable() { public void run() { command("mix51", Store.getBool("mix51", false) ? "0" : "1", ""); } });
         labels.add("🔊  " + T.t("Dolby / DTS to soundbar (passthrough)") + ": " + T.t(Store.getBool("spdif", false) ? "On" : "Off"));
         acts.add(new Runnable() { public void run() { command("spdif", Store.getBool("spdif", false) ? "0" : "1", ""); } });
         labels.add("☀  " + T.t("Brightness: ") + Store.getInt("bright", 100) + "%");
@@ -4156,7 +4212,12 @@ public class PlayerActivity extends AppCompatActivity {
                     return "4K / UHD mode: " + T.t(uhdAuto() ? "Auto" : "Off");
                 case "spdif":
                     Store.putBool("spdif", "1".equals(v) || "true".equals(v));
+                    if (Store.getBool("spdif", false)) Store.putBool("mix51", false);      // the two exclude each other
                     return T.t("Dolby / DTS to soundbar (passthrough)") + ": " + T.t(Store.getBool("spdif", false) ? "On" : "Off");
+                case "mix51":
+                    Store.putBool("mix51", "1".equals(v) || "true".equals(v));
+                    if (Store.getBool("mix51", false)) Store.putBool("spdif", false);      // passthrough would skip the mix
+                    return T.t("5.1 → 2.1 boost") + ": " + T.t(Store.getBool("mix51", false) ? "On" : "Off");
                 case "level":
                 case "afr":
                     Store.putBool(c, "1".equals(v) || "true".equals(v));
@@ -4222,6 +4283,7 @@ public class PlayerActivity extends AppCompatActivity {
             case "night":
             case "level":
             case "spdif":
+            case "mix51":
                 restartEngine();
                 break;
             case "upscale":
@@ -4486,6 +4548,7 @@ public class PlayerActivity extends AppCompatActivity {
         o.put("uhd", uhdAuto());
         o.put("upscale", upLevel());
         o.put("spdif", Store.getBool("spdif", false));
+        o.put("mix51", Store.getBool("mix51", false));
         o.put("quality", Store.getInt("quality", 0));
         JSONObject eq = new JSONObject();
         eq.put("on", Store.getBool("eq_on", false));

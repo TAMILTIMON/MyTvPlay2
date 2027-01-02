@@ -236,6 +236,14 @@ public final class FxEngine {
         return session;
     }
 
+    /**
+     * The TV's video player does the 10 bands + preamp in VLC's own equalizer (works on every TV, whatever Android's
+     * audio effects do there); Android's effects then keep only limiter, bass boost, width, loudness and reverb.
+     */
+    public static volatile boolean videoBandsInVlc;
+    /** The video player wants to hear about every change of the video engine (phone sliders → TV, live). */
+    public static volatile Runnable onVideoChange;
+
     /** Called by the music service for each new song (audio session). */
     public synchronized void attach(int audioSession) {
         if (audioSession == session && (dp != null || eq != null)) {
@@ -287,20 +295,25 @@ public final class FxEngine {
         }
         Runnable oc = this == MusicFx.M ? MusicFx.onChange : null;   // the browser follows the music EQ
         if (oc != null) oc.run();
+        boolean vlcBands = this == MusicFx.VIDEO && videoBandsInVlc;
+        if (this == MusicFx.VIDEO) {
+            Runnable vc = onVideoChange;
+            if (vc != null) vc.run();
+        }
         boolean on = on();
         int[] g = effective();
         try {
             if (dp != null) {
                 for (int i = 0; i < 10; i++) {
-                    dp.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, CUTOFF[i], on ? g[i] / 100f : 0f));
+                    dp.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, CUTOFF[i], on && !vlcBands ? g[i] / 100f : 0f));
                 }
-                dp.setInputGainAllChannelsTo(on ? preamp() / 100f : 0f);
+                dp.setInputGainAllChannelsTo(on && !vlcBands ? preamp() / 100f : 0f);
                 dp.setLimiterAllChannelsTo(new DynamicsProcessing.Limiter(true, on && limiterOn(), 0,
                         1f, 60f, 10f, limiterTh() / 10f, 0f));
                 dp.setEnabled(true);
             }
             if (eq != null) {
-                eq.setEnabled(on);
+                eq.setEnabled(on && !vlcBands);
                 short n = eq.getNumberOfBands();
                 short[] range = eq.getBandLevelRange();
                 for (short i = 0; i < n; i++) {

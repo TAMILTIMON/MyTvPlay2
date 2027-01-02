@@ -131,6 +131,7 @@ final class BtGamepad {
                     if (state == BluetoothProfile.STATE_CONNECTED) {
                         host = d;
                         say(T.t("Playing on") + " " + name(d), d);
+                        sent[2] = 15;                                  // force one fresh report
                         send(last);
                     } else if (state == BluetoothProfile.STATE_CONNECTING) {
                         say(T.t("Connecting to") + " " + name(d) + "…", null);
@@ -203,27 +204,53 @@ final class BtGamepad {
         }
     }
 
-    /** The Wi-Fi pad's 9-byte state; sent at once, newest wins. */
+    /**
+     * The Wi-Fi pad's 9-byte state. Gentle on the other side: at most one report every 12 ms (~80 a second),
+     * nothing when it didn't change, and stick moves under 3/255 are ignored (finger jitter). A flood of tiny
+     * stick reports can freeze slow front-ends (EmulationStation on Batocera) — this keeps it calm.
+     */
     void send(byte[] wifiReport) {
         synchronized (last) {
             System.arraycopy(wifiReport, 0, last, 0, 9);
         }
         if (host == null || hid == null || pending) return;
         pending = true;
-        out.execute(() -> {
-            pending = false;
-            BluetoothDevice h = host;
-            BluetoothHidDevice x = hid;
-            if (h == null || x == null) return;
-            byte[] r;
-            synchronized (last) {
-                r = convert(last);
+        long wait = Math.max(0, lastSentAt + MIN_GAP_MS - android.os.SystemClock.uptimeMillis());
+        main.postDelayed(() -> out.execute(this::flush), wait);
+    }
+
+    private static final long MIN_GAP_MS = 12;
+    private final byte[] sent = {0, 0, 8, (byte) 128, (byte) 128, (byte) 128, (byte) 128, 0, 0};   // Bluetooth order
+    private volatile long lastSentAt;
+
+    private void flush() {
+        pending = false;
+        BluetoothDevice h = host;
+        BluetoothHidDevice x = hid;
+        if (h == null || x == null) return;
+        byte[] r;
+        synchronized (last) {
+            r = convert(last);
+        }
+        if (!differs(r, sent)) return;
+        try {
+            if (x.sendReport(h, 1, r)) {
+                System.arraycopy(r, 0, sent, 0, 9);
+                lastSentAt = android.os.SystemClock.uptimeMillis();
             }
-            try {
-                x.sendReport(h, 1, r);
-            } catch (Throwable ignored) {
-            }
-        });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Buttons / hat / triggers: any change. Sticks: 3+ steps, or back to the exact centre / an edge. */
+    private static boolean differs(byte[] a, byte[] b) {
+        if (a[0] != b[0] || a[1] != b[1] || a[2] != b[2] || a[7] != b[7] || a[8] != b[8]) return true;
+        for (int i = 3; i <= 6; i++) {
+            int va = a[i] & 255, vb = b[i] & 255;
+            if (va == vb) continue;
+            if (Math.abs(va - vb) >= 3 || va == 128 || va == 0 || va == 255) return true;
+        }
+        return false;
     }
 
     /** Wi-Fi order (X Y LT Rx Ry RT) → Bluetooth order (X Y Z Rz Brake Accel). */
