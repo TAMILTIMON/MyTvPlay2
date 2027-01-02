@@ -288,6 +288,64 @@ public final class PowerViews {
         private float[] spec;       // 0..1 per bar
         private final float[] smooth = new float[48];
 
+        /** Told while a finger shapes the curve (done = finger lifted). Null: the curve can't be touched. */
+        public interface OnEdit {
+            void edited(boolean done);
+        }
+
+        public OnEdit onEdit;
+        private int dragBand = -1;
+
+        /**
+         * Shape the sound on the curve itself: touch near a band and move up / down; slide sideways to draw across
+         * the bands (each one you pass takes the finger's height). The point lands where the finger is, whatever the
+         * tone knobs and preamp add.
+         */
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent ev) {
+            if (onEdit == null) return super.onTouchEvent(ev);
+            FxEngine e = fx == null ? MusicFx.M : fx;
+            float w = getWidth(), h = getHeight(), mid = h / 2, span = h / 2 - dp(getContext(), 8);
+            switch (ev.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);   // not the page scroll
+                    if (!e.on()) e.setOn(true);
+                    // fall through
+                case android.view.MotionEvent.ACTION_MOVE: {
+                    int band = 0;
+                    float best = Float.MAX_VALUE;
+                    for (int i = 0; i < 10; i++) {
+                        float d = Math.abs(xOf(MusicFx.FREQS[i], w) - ev.getX());
+                        if (d < best) {
+                            best = d;
+                            band = i;
+                        }
+                    }
+                    dragBand = band;
+                    float db = Math.max(-15f, Math.min(15f, (mid - ev.getY()) / span * 15f));
+                    int[] b = e.bands();
+                    int[] eff = e.effective();
+                    float extra = e.responseDb(MusicFx.FREQS[band], eff) * 100f - b[band];   // tone + preamp + neighbours
+                    int v = Math.max(MusicFx.MIN, Math.min(MusicFx.MAX, Math.round((db * 100f - extra) / 50f) * 50));
+                    if (v != b[band]) {
+                        b[band] = v;
+                        e.setBands(b);
+                        onEdit.edited(false);
+                    }
+                    invalidate();
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    dragBand = -1;
+                    invalidate();
+                    onEdit.edited(true);
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
         public EqCurveView(Context c) {
             super(c);
             setLayerType(LAYER_TYPE_SOFTWARE, null);
@@ -375,12 +433,25 @@ public final class PowerViews {
             curve.setShader(sh);
             curve.setAlpha(on ? 255 : 90);
             c.drawPath(p, curve);
-            // band points
+            // band points (bigger when they can be dragged; the one under the finger with its value)
             for (int i = 0; i < 10; i++) {
                 float x = xOf(MusicFx.FREQS[i], w);
                 float db = on ? e.responseDb(MusicFx.FREQS[i], eff) : 0;
                 float y = mid - Math.max(-maxDb, Math.min(maxDb, db)) / maxDb * (h / 2 - dp(getContext(), 8));
-                c.drawCircle(x, y, dp(getContext(), 3), dot);
+                c.drawCircle(x, y, dp(getContext(), i == dragBand ? 8 : onEdit != null ? 4.5f : 3), dot);
+                if (i == dragBand) {
+                    String lab = MusicFx.LABELS[i] + "  " + (db >= 0 ? "+" : "") + String.format(java.util.Locale.US, "%.1f dB", db);
+                    float ty = y > h / 2 ? y - dp(getContext(), 14) : y + dp(getContext(), 20);
+                    int old = txt.getColor();
+                    float os = txt.getTextSize();
+                    txt.setColor(Color.WHITE);
+                    txt.setTextSize(dp(getContext(), 12));
+                    float tw = txt.measureText(lab);
+                    float tx = Math.max(dp(getContext(), 4), Math.min(w - tw - dp(getContext(), 4), x - tw / 2));
+                    c.drawText(lab, tx, ty, txt);
+                    txt.setColor(old);
+                    txt.setTextSize(os);
+                }
             }
             c.restore();
             if (spec != null) postInvalidateOnAnimation();

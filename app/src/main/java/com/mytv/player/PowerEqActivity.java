@@ -146,6 +146,16 @@ public class PowerEqActivity extends AppCompatActivity {
         // curve + live spectrum
         curve = new PowerViews.EqCurveView(this);
         curve.fx = fx;
+        curve.onEdit = done -> {                                 // shaped on the curve itself
+            Store.putStr(fx.k("user_cur"), "");
+            Store.putInt(fx.k("preset"), -1);                    // own setting → "Custom"
+            fx.apply();
+            presetBtn.setText(fx.presetLabel());
+            if (done) {
+                refreshTop();
+                if (tab == 0) showTab(0);                        // the sliders show the new values
+            }
+        };
         p.addView(curve, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)));
         LinearLayout pr = new LinearLayout(this);
         pr.setGravity(Gravity.CENTER_VERTICAL);
@@ -278,7 +288,7 @@ public class PowerEqActivity extends AppCompatActivity {
         }));
         acts.addView(chip("save", T.t("Save preset"), v -> savePreset()));
         TextView hint = Ui.text(this, 11, 0x80FFFFFF, false);
-        hint.setText(MusicFx.advanced() ? "  " + T.t("Double-tap a slider = 0 dB") : "  " + T.t("Basic equalizer on this Android version"));
+        hint.setText(MusicFx.advanced() ? "  " + T.t("Double-tap a slider = 0 dB · or drag the curve above") : "  " + T.t("Basic equalizer on this Android version"));
         acts.addView(hint);
         box.addView(acts);
         return box;
@@ -516,6 +526,9 @@ public class PowerEqActivity extends AppCompatActivity {
         } else if (tvLive) {
             s = "● " + T.t("Live from the TV · changes play right away");
             col = 0xFF4ADE80;
+        } else if ("asked".equals(tvWhy)) {
+            s = "✓ " + T.t("Changes play on the TV. For the live bars, press 'Allow' on the TV (Android asks once; only the film's sound is read)");
+            col = 0xFFFBBF24;
         } else if ("permission".equals(tvWhy)) {
             s = "✓ " + T.t("Changes play on the TV. Live bars: turn on the Full remote, or on the TV allow ZH Play's 'microphone' (only the film's sound is read)");
         } else if ("unavailable".equals(tvWhy)) {

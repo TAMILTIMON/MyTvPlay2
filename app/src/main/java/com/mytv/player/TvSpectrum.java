@@ -24,7 +24,7 @@ final class TvSpectrum {
     private static byte[] fft;
     private static volatile long lastAsk;
     private static volatile String why = "";
-    private static long grantTried;
+    private static long grantTried, askedAt;
 
     static String why() {
         return why;
@@ -74,7 +74,18 @@ final class TvSpectrum {
                 }
             }
             if (c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                why = "permission";
+                // no Full remote: Android's own question on the TV ("Allow"), once every few minutes at most
+                if (now - askedAt > 5 * 60_000) {
+                    askedAt = now;
+                    try {
+                        c.startActivity(new android.content.Intent(c, MicPermActivity.class)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION));
+                        why = "asked";
+                        return;
+                    } catch (Throwable ignored) {
+                    }
+                }
+                why = now - askedAt < 60_000 ? "asked" : "permission";
                 return;
             }
         }
